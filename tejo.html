@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tejo</title>
+<style>
+  :root { --ink:#1c1b19; --muted:#8b877f; --paper:#fff; --rojo:#b5392b; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; background:var(--paper); color:var(--ink); }
+  body { font:13px/1.35 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; overflow:hidden; }
+  #stage { position:fixed; inset:0; display:grid; place-items:center; }
+  canvas { display:block; image-rendering:pixelated; touch-action:none; cursor:grab; outline:none; }
+  .hud { position:fixed; left:16px; right:16px; display:flex; justify-content:space-between; gap:16px; pointer-events:none; }
+  #top { top:14px; } #bottom { bottom:14px; align-items:flex-end; }
+  #titulo b { font-weight:600; } #titulo span { color:var(--muted); }
+  #cuenta { color:var(--rojo); font-variant-numeric:tabular-nums; }
+  #status { color:var(--muted); }
+  button { pointer-events:auto; font:inherit; color:var(--muted); background:none; border:0; padding:10px; margin:-10px; cursor:pointer; }
+  button:hover { color:var(--ink); }
+  body.video .hud { display:none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" tabindex="0" aria-label="Cancha de tejo. Arrastra hacia atrás y suelta para lanzar."></canvas></div>
+<div class="hud" id="top">
+  <div id="titulo"><b>Tejo</b> <span>· Bogotá, 2.600 m</span></div>
+  <div id="cuenta">totazos 0</div>
+</div>
+<div class="hud" id="bottom">
+  <div id="status" role="status" aria-live="polite"></div>
+  <button id="mute" type="button" aria-pressed="false">sonido sí</button>
+</div>
+<script>window.PP_SCENE = { w: 360, h: 640, s: 15, originY: 0, shadowX: 1.3, shadowY: -.12 };</script>
+<script src="paletas.js"></script>
+<script src="engine.js"></script>
+<script>
+'use strict';
+const Q = new URLSearchParams(location.search);
+const AUTO = Q.has('auto') || Q.has('video');
+if (Q.has('video')) document.body.classList.add('video');
+
+/* ---------- cancha ---------- */
+const XF = -5.2, XB = -7.8, HALF = 1.5, K = .7;      // cara de greda inclinada: z = K * (XF - x)
+const faceZ = x => K * (XF - x);
+const RING = { x: -6.5, y: 0, r: .58 };
+const WALL = { x0: -9.5, x1: -9.05, y0: -3.8, y1: 3.8, z1: 3.0 };
+const THROW = { x: 6.6, y: 0 };
+const GRAVITY = 13;
+
+const GRASS_K = 3, KIND_LANE = 1, KIND_PAD = 2;
+const DIRT = [138, 104, 76], GREDA = [108, 114, 118], PAD = [168, 164, 156];
+const STEEL = [118, 124, 136], PAPER_C = [244, 240, 228];
+const BRICK = [[168, 76, 52], [154, 68, 48], [178, 90, 60], [146, 72, 56]], MORTAR = [200, 190, 172];
+const PLAYER = { shirt: [122, 86, 58], stripe: [222, 206, 176], legs: [52, 50, 62], hair: [30, 24, 22], skin: [204, 150, 112], hat: [58, 48, 44] };
+const VECINO = { shirt: [196, 58, 52], stripe: [196, 58, 52], legs: [62, 74, 104], hair: [44, 34, 30], skin: [190, 138, 102] };
+
+function groundColor(x, y, ix, iy, i) {
+  const edge = Math.pow(Math.pow(Math.abs(x + .7) / 10.7, 4) + Math.pow(Math.abs(y) / 5.4, 4), .25);
+  const rough = edge + (noise(x * 1.2, y * 1.2) - .5) * .14;
+  if (rough > 1.04) return 0;
+  if (rough > .92 && hash(ix, iy) < (rough - .92) / .12) return 0;
+  const fine = hash(ix, iy);
+  if (x > 5.2 && x < 8.2 && Math.abs(y) < 1.5) {            // lanzadero de cemento
+    kinds[i] = KIND_PAD;
+    if (Math.abs(x - 5.2) < .08) return rgb(236, 232, 222);  // la raya
+    const crack = Math.abs(noise(x * 1.4, y * 6) - .5) < .02;
+    return rampOf(PAD)[crack ? 1 : clamp(Math.floor(2.6 + (noise(x, y) - .5) * 1.2 + (bayerAt(ix, iy) - .5) * .6), 2, 3)];
+  }
+  const lane = Math.abs(y) < 2.1 + noise(x * .7, 3) * .5 && x > -9.2 && x < 8.6;
+  if (lane || (x < -8.2 && Math.abs(y) < 4.4)) {
+    kinds[i] = KIND_LANE;
+    const ramp = rampOf(DIRT);
+    if (fine > .975) return ramp[4];
+    if (hash(ix - 1, iy - 1) > .975) return ramp[0];
+    const worn = Math.max(0, 1 - Math.abs(y) / 1.2) * .2;
+    return ramp[clamp(Math.floor(1.5 + (noise(x * 2.5, y * 2.5) * .6 + .2 + worn) * 2.4 + (bayerAt(ix, iy) - .5) * .9), 1, 4)];
+  }
+  kinds[i] = KIND_GRASS;
+  const t = noise(x * .9, y * .9) * 1.15 + (fine - .5) * .55 - .08;
+  return rgb(...GRASS[clamp(Math.floor(t * 4.2), 0, 3)]);
+}
+
+// pinta un punto con su rampa y tramado (para superficies que box() no sabe hacer)
+function paint(x, y, z, c, level) {
+  const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  const i = iy * W + ix;
+  if (p.d <= zb[i]) return;
+  zb[i] = p.d;
+  pix[i] = rampOf(c)[clamp(Math.floor(level + (bayerAt(ix, iy) - .5) * .6), 0, 4)];
+}
+const ST = .04;
+
+// letras de 5x7 para el letrero pintado a mano
+const FONT = {
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  J: ['..###', '...#.', '...#.', '...#.', '...#.', '#..#.', '.##..'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+};
+function letrero(y, z) { // coordenadas sobre la cara del muro; devuelve true si hay pintura
+  const word = 'TEJO', cell = .17, wLetter = 6 * cell, total = word.length * wLetter - cell;
+  const u = (total / 2 - y), v = (2.8 - z);
+  if (u < 0 || v < 0 || u >= total || v >= 7 * cell) return false;
+  const li = Math.floor(u / wLetter), cx = Math.floor((u - li * wLetter) / cell), cy = Math.floor(v / cell);
+  if (cx > 4) return false;
+  const g = FONT[word[li]];
+  return g[cy][cx] === '#' && hash(Math.floor(u * 40), Math.floor(v * 40)) > .08; // pintura algo gastada
+}
+function brickAt(y, z, seed) {
+  const row = Math.floor(z / .24), off = row % 2 ? .26 : 0, col = Math.floor((y + off + seed) / .52);
+  const fz = z / .24 - row, fy = (y + off + seed) / .52 - col;
+  if (fz < .17 || fy < .07) return [MORTAR, 3];
+  const h = hash(row, col + seed * 7);
+  return [BRICK[Math.floor(h * BRICK.length)], 1.7 + h * .9];
+}
+
+function bakeWall() {
+  const w = WALL;
+  for (let y = w.y0; y <= w.y1; y += ST) for (let z = 0; z <= w.z1; z += ST) {   // cara de frente
+    if (letrero(y, z)) { paint(w.x1, y, z, [240, 236, 222], 2.6); continue; }
+    const [col, lv] = brickAt(y, z, 0);
+    paint(w.x1, y, z, col, lv);
+  }
+  for (let x = w.x0; x <= w.x1; x += ST) for (let y = w.y0; y <= w.y1; y += ST) paint(x, y, w.z1, brickAt(y, x * 2, 3)[0], 3.3); // corona
+  for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 5); paint(x, w.y1, z, c2, l2 + .8); } // canto
+}
+
+function bakeBox() {
+  // greda húmeda en la cara inclinada, con el bocín de acero en el centro
+  for (let x = XB; x <= XF; x += ST * .7) for (let y = -HALF; y <= HALF; y += ST) {
+    const z = faceZ(x), dr = Math.hypot(x - RING.x, y - RING.y);
+    if (Math.abs(dr - RING.r) < .055) { paint(x, y, z + .03, STEEL, 3.2 - (y + x * .3) * .4); continue; }
+    const wet = noise(x * 4, y * 4), dent = noise(x * 9 + 4, y * 9) > .78 ? -.7 : 0;
+    paint(x, y, z, GREDA, 2.4 + wet * 1.1 + dent);
+  }
+  const wood = [118, 82, 52];
+  // costados triangulares
+  for (const y of [-HALF - .12, HALF]) for (let x = XB - .1; x <= XF + .05; x += ST) for (let z = 0; z <= faceZ(Math.min(x, XF)) + .08; z += ST) {
+    paint(x, y + (y > 0 ? .12 : 0), z, wood, y > 0 ? 2.2 : 1.6 + noise(x * 5, z * 9) * .5);
+    paint(x, y, z, wood, 2.0);
+  }
+  box(XF, -HALF - .12, 0, XF + .14, HALF + .12, .16, wood, 2);                       // labio
+  box(XB - .16, -HALF - .12, 0, XB, HALF + .12, faceZ(XB) + .1, [104, 72, 46], 4);    // respaldo
+}
+
+function bakeProps() {
+  // canasta de cerveza con botellas ámbar (sin marca)
+  box(-3.4, -3.9, 0, -2.5, -3.2, .5, [196, 168, 46], 6);
+  for (let a = 0; a < 3; a++) for (let b = 0; b < 2; b++) capsule([-3.25 + a * .3, -3.75 + b * .33, .5], [-3.25 + a * .3, -3.75 + b * .33, .82], .1, .06, () => [132, 76, 28], 'gloss');
+  castShadow(-2.95, -3.55, .3, .5);
+  // silla plástica blanca
+  const blanco = [236, 234, 228];
+  box(-1.7, -3.85, .5, -1.05, -3.2, .58, blanco, 8);
+  box(-1.7, -3.9, .58, -1.05, -3.82, 1.2, blanco, 9);
+  for (const [x, y] of [[-1.68, -3.85], [-1.12, -3.85], [-1.68, -3.27], [-1.12, -3.27]]) box(x, y, 0, x + .06, y + .06, .5, blanco, 10);
+  for (let t = -1.6; t <= -1.1; t += .15) castShadow(t, -3.5, .55, .32);
+  // un árbol de barrio
+  growTree(2.6, -4.3, .85, 360, 11);
+}
+
+function bake() {
+  zb.fill(-1e9);
+  pix.fill(FONDO);
+  for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const g = unproject(ix + .5, iy + .5), i = iy * W + ix, c = groundColor(g.x, g.y, ix, iy, i);
+    if (!c) continue;
+    pix[i] = c; ground[i] = 1;
+    zb[i] = profSuelo(g.x, g.y);
+  }
+  growGrass();
+  groundZ.set(zb);
+  bakeWall();
+  bakeBox();
+  bakeProps();
+  // sombras largas del muro y de la caja
+  for (let y = WALL.y0; y <= WALL.y1; y += .3) for (let z = .3; z <= WALL.z1; z += .4) castShadow(WALL.x1, y, z, .3);
+  for (let y = -HALF; y <= HALF; y += .3) for (let x = XB; x <= XF; x += .4) castShadow(x, y, faceZ(x) * .8, .3);
+  pendingShadows.length = 0;
+  flushShadows();
+  bakeOcclusion();
+  staticShadow.set(shadowMask);
+  applyShadows(groundZ);
+  bakedPix.set(pix);
+  bakedZ.set(zb);
+}
+
+/* ---------- estado ---------- */
+const MECHA_POS = [[RING.x + RING.r, 0], [RING.x - RING.r, 0], [RING.x, RING.r], [RING.x, -RING.r]];
+const G = {
+  phase: 'aim', time: 0, timer: 0, power: 0, yaw: Math.PI, swing: 0, released: false,
+  tejo: null, stuck: [], mechas: [], smoke: [], sparks: [], scorch: [], flash: null,
+  totazos: 0, throws: 0, cheer: 0, pointer: null, status: '',
+};
+function newMechas() {
+  G.mechas = MECHA_POS.map(([x, y], k) => ({ x, y, alive: true, k }));
+  G.stuck = []; G.scorch = []; G.throws = 0;
+}
+const nodes = { status: document.getElementById('status'), cuenta: document.getElementById('cuenta') };
+function setStatus(t) { if (t !== G.status) { G.status = t; nodes.status.textContent = t; } }
+
+/* ---------- lanzamiento ---------- */
+function targetFromAim() {
+  const d = 5 + G.power * 10, fx = Math.cos(G.yaw), fy = Math.sin(G.yaw);
+  return { x: THROW.x + fx * d, y: THROW.y + fy * d, z: 0 };
+}
+function launch(target) {
+  const p0 = { x: THROW.x - .6, y: THROW.y + .45, z: 1.05 };
+  const T = 1.05;
+  const t = {
+    x: p0.x, y: p0.y, z: p0.z, spin: 0,
+    vx: (target.x - p0.x) / T, vy: (target.y - p0.y) / T,
+    vz: (target.z - p0.z + .5 * GRAVITY * T * T) / T,
+  };
+  G.tejo = t; G.throws++;
+  sound('whoosh');
+}
+function botTarget() {
+  const alive = G.mechas.filter(m => m.alive);
+  const aim = alive.length && Math.random() < .8 ? alive[Math.floor(Math.random() * alive.length)] : RING;
+  const x = aim.x + (Math.random() - .5) * .9, y = aim.y + (Math.random() - .5) * .9;
+  return { x, y, z: x <= XF && x >= XB ? faceZ(x) : 0 };
+}
+
+function impact(t, onFace) {
+  G.tejo = null;
+  if (!onFace) { G.stuck.push({ x: t.x, y: t.y, z: .04, flat: true }); sound('thud', .5); return settle(); }
+  G.stuck.push({ x: t.x, y: t.y, z: faceZ(t.x) + .03 });
+  let boom = null;
+  for (const m of G.mechas) if (m.alive && Math.hypot(m.x - t.x, m.y - t.y) < .34) { m.alive = false; boom = m; }
+  const dr = Math.hypot(t.x - RING.x, t.y - RING.y);
+  if (boom) explode(boom);
+  else if (Math.abs(dr - RING.r) < .12) sound('clang');
+  else sound('thud', 1);
+  setStatus(boom ? '¡totazo!' : dr < RING.r ? 'embocinada' : '');
+  settle();
+}
+function settle() { G.phase = 'rest'; G.timer = 0; }
+
+function explode(m) {
+  const z = faceZ(m.x) + .1;
+  G.totazos++;
+  nodes.cuenta.textContent = 'totazos ' + G.totazos;
+  G.flash = { x: m.x, y: m.y, z, t: 0 };
+  for (let k = 0; k < 26; k++) {
+    const a = Math.random() * 6.283, sp = Math.random();
+    G.smoke.push({ x: m.x + .2, y: m.y, z, vx: Math.cos(a) * sp * 1.2 + .6, vy: Math.sin(a) * sp * 1.2, vz: 1.4 + Math.random() * 2, r: .07 + Math.random() * .09, life: 0, max: 1.2 + Math.random() * 1.4 });
+  }
+  for (let k = 0; k < 26; k++) {
+    const a = Math.random() * 6.283;
+    G.sparks.push({ x: m.x, y: m.y, z, vx: Math.cos(a) * 3 + 2, vy: Math.sin(a) * 3, vz: 2 + Math.random() * 4, life: 0 });
+  }
+  for (let k = 0; k < 40; k++) G.scorch.push([m.x + (Math.random() - .5) * .7, m.y + (Math.random() - .5) * .7]);
+  G.cheer = 1.6;
+  sound('boom');
+}
+
+/* ---------- física ---------- */
+function update(dt) {
+  G.time += dt;
+  G.cheer = Math.max(0, G.cheer - dt);
+  const t = G.tejo;
+  if (t) for (let k = 0; k < 6; k++) {
+    const h = dt / 6;
+    t.vz -= GRAVITY * h;
+    t.x += t.vx * h; t.y += t.vy * h; t.z += t.vz * h; t.spin += h * 14;
+    if (t.x <= XF && t.x >= XB && Math.abs(t.y) <= HALF && t.z <= faceZ(t.x)) { impact(t, true); break; }
+    if (t.x < WALL.x1 && t.z < WALL.z1) { t.x = WALL.x1; t.vx = 1; t.vz = Math.min(t.vz, 0); sound('board'); }
+    if (t.z <= .04) { impact(t, false); break; }
+  }
+  for (const s of G.smoke) { s.life += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; s.vz *= .97; s.vx *= .98; s.r += dt * .17; }
+  G.smoke = G.smoke.filter(s => s.life < s.max);
+  for (const s of G.sparks) { s.life += dt; s.vz -= GRAVITY * .6 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; }
+  G.sparks = G.sparks.filter(s => s.life < .5 && s.z > 0);
+  if (G.flash) { G.flash.t += dt; if (G.flash.t > .14) G.flash = null; }
+
+  if (G.phase === 'swing') {
+    G.swing = Math.min(1, G.swing + dt / .3);
+    if (!G.released && G.swing > .6) { G.released = true; launch(G.botAim || targetFromAim()); }
+    if (G.swing >= 1) G.phase = 'fly';
+  } else if (G.phase === 'rest') {
+    G.timer += dt;
+    if (G.timer > (AUTO ? 1.5 : .7)) {
+      if (G.throws >= 6 || !G.mechas.some(m => m.alive)) newMechas();
+      G.phase = 'aim'; G.timer = 0; G.power = 0; G.botAim = null;
+      setStatus(AUTO ? '' : 'arrastra hacia atrás y suelta');
+    }
+  } else if (G.phase === 'aim' && AUTO) {
+    G.timer += dt;
+    if (!G.botAim) G.botAim = botTarget();
+    G.yaw = Math.atan2(G.botAim.y - THROW.y, G.botAim.x - THROW.x);
+    G.power = ease(clamp((G.timer - .3) / .6, 0, 1)) * .8;
+    if (G.timer > 1.1) { G.phase = 'swing'; G.swing = 0; G.released = false; }
+  }
+}
+
+/* ---------- dibujo ---------- */
+function steelDisc(c, nrm, r) {
+  // disco de acero de radio r con normal nrm, centrado en c
+  let u = [-nrm[1], nrm[0], 0];
+  if (Math.hypot(...u) < .1) u = [1, 0, 0];
+  const lu = Math.hypot(...u); u = u.map(v => v / lu);
+  const v = [nrm[1] * u[2] - nrm[2] * u[1], nrm[2] * u[0] - nrm[0] * u[2], nrm[0] * u[1] - nrm[1] * u[0]];
+  const light = clamp(.5 - .5 * nrm[0] - .4 * nrm[1] + .6 * nrm[2], 0, 1);
+  for (let rr = 0; rr <= r; rr += .035) for (let a = 0; a < 6.283; a += .045 / Math.max(rr, .05)) {
+    const cs = Math.cos(a), sn = Math.sin(a);
+    const x = c[0] + (u[0] * cs + v[0] * sn) * rr, y = c[1] + (u[1] * cs + v[1] * sn) * rr, z = c[2] + (u[2] * cs + v[2] * sn) * rr;
+    const rim = rr > r - .05 ? -.8 : 0, shine = (cs * .6 - sn * .5) * .7;
+    paint(x, y, z, STEEL, 1.4 + light * 2.2 + rim + shine);
+  }
+}
+function mechaDraw(m) {
+  // triángulo de papel con pólvora, apuntando al centro del bocín
+  const dx = RING.x - m.x, dy = RING.y - m.y, l = Math.hypot(dx, dy) || 1, ax = dx / l, ay = dy / l;
+  for (let a = -.1; a <= .16; a += .018) for (let b = -.13; b <= .13; b += .018) {
+    const w = .13 * (.16 - a) / .26;
+    if (Math.abs(b) > w) continue;
+    const x = m.x + ax * a - ay * b, y = m.y + ay * a + ax * b;
+    paint(x, y, faceZ(x) + .05, PAPER_C, 3.1 - a * 2);
+  }
+}
+function poseThrower() {
+  if (G.phase === 'aim') { const p = G.power; return { bulk: 1.3, crouch: .2 + p * .4, lean: .15 + p * .3, stance: .22, armR: -.2 - p * 1.1, armL: .3 }; }
+  if (G.phase === 'swing') { const t = ease(G.swing); return { bulk: 1.3, crouch: lerp(.6, .3, t), lean: lerp(.45, .5, t), stance: .3, armR: lerp(-1.3, 1.9, t), armL: lerp(.3, -.2, t) }; }
+  return { bulk: 1.3, crouch: .1, lean: .1, stance: .14, armR: 1.2 - Math.min(1, G.timer) * 1.1, armL: .1 };
+}
+function draw() {
+  pix.set(bakedPix);
+  zb.set(bakedZ);
+  pendingShadows.length = 0;
+  // jugador con ruana y sombrero, y el vecino que mira (levanta los brazos con cada totazo)
+  const hand = figure(THROW.x, THROW.y + .1, G.yaw, poseThrower(), PLAYER, dynamicAdd);
+  const jump = G.cheer > 0 ? Math.abs(Math.sin(G.cheer * 9)) * .25 : 0;
+  const up = G.cheer > 0 ? 2.7 : .1;
+  const vh = figure(-4.3, -3.0, 1.1, { z: jump, armR: up, armL: up, stance: .08 }, VECINO, dynamicAdd);
+  if (!G.cheer) capsule([vh[0], vh[1], vh[2]], [vh[0], vh[1], vh[2] + .32], .07, .05, () => [132, 76, 28], 'gloss');
+  if (G.phase === 'aim' || (G.phase === 'swing' && !G.released)) steelDisc([hand[0], hand[1], hand[2]], [0, 0, 1], .2);
+  // greda quemada donde reventó una mecha
+  for (const [x, y] of G.scorch) {
+    const p = project(x, y, faceZ(x)), i = (p.sy | 0) * W + (p.sx | 0);
+    if (i >= 0 && i < pix.length) tint(i, .6, .58, .66);
+  }
+  for (const m of G.mechas) if (m.alive) mechaDraw(m);
+  for (const s of G.stuck) steelDisc([s.x, s.y, s.z], s.flat ? [0, 0, 1] : [.62, 0, .78], .24);
+  if (G.tejo) {
+    const t = G.tejo;
+    steelDisc([t.x, t.y, t.z], [Math.sin(t.spin) * .7, .3, Math.cos(t.spin)], .24);
+    castShadow(t.x, t.y, t.z, .22, 1, 0);
+  }
+  if (G.flash) {
+    const f = G.flash, k = ease(clamp(f.t / .14, 0, 1));
+    sphere(f.x + .1, f.y, f.z, .25 + k * .9, [255, 236, 160], 'gloss');
+  }
+  for (const s of G.smoke) {
+    fadeCut = clamp(s.life / s.max, 0, 1) * .95;
+    sphere(s.x, s.y, s.z, s.r, s.life < .15 ? [92, 88, 84] : [196, 192, 186], 'rough');
+  }
+  fadeCut = 0;
+  for (const s of G.sparks) {
+    const p = project(s.x, s.y, s.z), ix = p.sx | 0, iy = p.sy | 0;
+    if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = s.life < .2 ? rgb(255, 250, 220) : rgb(250, 190, 70);
+  }
+  const windT = STILL ? 0 : Math.floor(G.time * WIND_FPS) / WIND_FPS;
+  drawLeaves(windT);
+  drawTufts(windT);
+  flushShadows();
+  applyShadows(bakedZ);
+  shadeEdges();
+  if (G.phase === 'aim' && !AUTO && G.power > .05) drawAimDots();
+  ctx.putImageData(image, 0, 0);
+}
+function drawAimDots() {
+  const tg = targetFromAim(), p0 = { x: THROW.x - .6, y: THROW.y + .45, z: 1.05 }, T = 1.05;
+  const vx = (tg.x - p0.x) / T, vy = (tg.y - p0.y) / T, vz = (tg.z - p0.z + .5 * GRAVITY * T * T) / T, dots = [];
+  for (let k = 1; k < 30; k += 2) {
+    const s = k / 30 * T, x = p0.x + vx * s, y = p0.y + vy * s, z = p0.z + vz * s - .5 * GRAVITY * s * s;
+    const p = project(x, y, z); dots.push([p.sx, p.sy]);
+  }
+  drawDots(dots, INK);
+}
+
+/* ---------- entrada ---------- */
+function toCanvas(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; }
+canvas.addEventListener('pointerdown', e => {
+  ensureAudio();
+  if (AUTO || G.phase !== 'aim') return;
+  canvas.setPointerCapture(e.pointerId);
+  G.pointer = toCanvas(e);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!G.pointer) return;
+  const p = toCanvas(e), dx = (p.x - G.pointer.x) / S, dy = (p.y - G.pointer.y) / (S * SIN);
+  const wx = (dx + dy) / R2, wy = (dy - dx) / R2, len = Math.hypot(wx, wy);
+  G.power = clamp(len / 14, 0, 1);
+  if (len > .4 && wx > 0) G.yaw = Math.atan2(-wy, -wx);
+});
+canvas.addEventListener('pointerup', () => {
+  if (!G.pointer) return;
+  G.pointer = null;
+  if (G.power > .05) { G.phase = 'swing'; G.swing = 0; G.released = false; setStatus(''); }
+});
+
+/* ---------- sonido (sintetizado) ---------- */
+let audio = null, muted = false;
+function ensureAudio() {
+  if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) audio = new AC();
+}
+function noiseBurst(dur, freq, gainV) {
+  const n = Math.floor(audio.sampleRate * dur), buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+  const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  src.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = gainV;
+  src.connect(f).connect(g).connect(audio.destination); src.start();
+}
+function tone(f0, f1, dur, gainV, type) {
+  const now = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, now); o.frequency.exponentialRampToValueAtTime(f1, now + dur);
+  g.gain.setValueAtTime(gainV, now); g.gain.exponentialRampToValueAtTime(.0005, now + dur);
+  o.connect(g).connect(audio.destination); o.start(now); o.stop(now + dur + .02);
+}
+function sound(kind, amount = .6) {
+  if (!audio || muted) return;
+  if (kind === 'boom') { noiseBurst(1.2, 900, .9); tone(90, 34, .7, .7, 'sine'); }
+  else if (kind === 'thud') { tone(120, 50, .12, .4 * amount + .1, 'sine'); noiseBurst(.08, 600, .25 * amount); }
+  else if (kind === 'clang') { tone(1180, 1100, .5, .12, 'triangle'); tone(1760, 1700, .35, .06, 'sine'); tone(120, 50, .1, .3, 'sine'); }
+  else if (kind === 'board') tone(240, 120, .06, .2, 'triangle');
+  else if (kind === 'whoosh') noiseBurst(.25, 1400, .12);
+}
+const muteButton = document.getElementById('mute');
+muteButton.addEventListener('click', () => { muted = !muted; muteButton.textContent = muted ? 'sonido no' : 'sonido sí'; });
+
+/* ---------- arranque ---------- */
+addEventListener('resize', fit);
+fit();
+bake();
+newMechas();
+setStatus(AUTO ? '' : 'arrastra hacia atrás y suelta');
+let last = performance.now();
+function frame(now) {
+  update(Math.min(.04, (now - last) / 1000));
+  last = now;
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__tejo = { G, step(dt) { update(dt); draw(); } };
+</script>
+</body>
+</html>

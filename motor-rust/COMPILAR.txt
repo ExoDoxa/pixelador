@@ -1,0 +1,11 @@
+Núcleo en Rust del motor (bucles por píxel: triángulos, sombras de triángulos, esferas), compilado a WebAssembly.
+El motor lo usa solo si existe motor-rust/nucleo.wasm; si no, usa la versión en JavaScript (misma imagen, píxel por píxel).
+Rust está instalado en D:\taller-pixeles\rust (nada en C:). Para recompilar después de cambiar src/lib.rs:
+
+  set CARGO_HOME=D:\taller-pixeles\rust\cargo
+  set RUSTUP_HOME=D:\taller-pixeles\rust\rustup
+  set CARGO_TARGET_DIR=D:\taller-pixeles\rust\target
+  D:\taller-pixeles\rust\cargo\bin\cargo build --release --target wasm32-unknown-unknown
+  copy D:\taller-pixeles\rust\target\wasm32-unknown-unknown\release\nucleo_pixeles.wasm nucleo.wasm
+
+Para comparar contra JavaScript: node render.mjs <escena> salida/x.mp4 --sin-rust

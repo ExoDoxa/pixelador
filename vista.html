@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Vista</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #fff; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  canvas { display: block; image-rendering: pixelated; }
+  #error { position: fixed; left: 12px; right: 12px; bottom: 12px; font: 13px/1.4 ui-monospace, Consolas, monospace; color: #b3261e; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="error"></div>
+<script>
+// Vista que usa el editor: carga el motor y la escena con los ajustes que llegan en la URL.
+// ?escena=jaguar#{ajustes en JSON}
+addEventListener('error', e => { document.getElementById('error').textContent = e.message + '\n' + (e.filename || '') + ':' + (e.lineno || ''); });
+(async () => {
+  const q = new URLSearchParams(location.search), escena = q.get('escena') || 'jaguar';
+  let cfg = {};
+  try { cfg = JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch {}
+  window.PP_SCENE = Object.assign({ w: 360, h: 640, s: 15, originY: 0, shadowX: 1.3, shadowY: -.12 }, cfg);
+  window.PP_MODELOS = await fetch('/api/modelos').then(r => r.json()).catch(() => ({}));
+  const cargar = src => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src + '?v=' + Date.now(); s.onload = ok; s.onerror = mal; document.body.appendChild(s); });
+  // núcleo en Rust para nuestro motor (si está compilado); el original se queda tal cual
+  if (cfg.motor !== 'original' && cfg.rust !== false) {
+    try { const b = await fetch('motor-rust/nucleo.wasm').then(r => r.ok ? r.arrayBuffer() : null); if (b) window.PP_WASM = (await WebAssembly.instantiate(b, {})).instance.exports; } catch (e) { console.warn('sin núcleo Rust:', e); }
+  }
+  window.__nucleo = window.PP_WASM ? 'Rust' : 'JavaScript';
+  const motor = cfg.motor === 'original' ? ['motor-original/engine.js', 'motor-original/compat.js'] : ['paletas.js', 'engine.js'];
+  for (const f of [...motor, 'malla.js', 'gente.js', 'efectos.js', (q.get('version') ? `tablero/${escena}/${q.get('version')}/escena.js` : 'escenas/' + escena + '.js')]) await cargar(f);
+  // después de dibujar cada cuadro se aplican los efectos de entrada/salida y el modo de color
+  const e = window.__escena, verOrig = e.ver;
+  e.ver = t => { verOrig(t); postProceso(t); ctx.putImageData(image, 0, 0); };
+  fit(); addEventListener('resize', fit);
+  window.__listo = true;
+  parent.postMessage({ tipo: 'vista-lista' }, '*');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+{
+  "w": 360,
+  "h": 640,
+  "s": 19,
+  "originY": 75,
+  "shadowX": 0.9,
+  "shadowY": -0.12,
+  "dither": 0.7,
+  "suave": 1,
+  "motor": "nuestro",
+  "modoColor": "color",
+  "fps": 30,
+  "dur": 7,
+  "entrada": {
+    "tipo": "ninguno",
+    "dur": 1
+  },
+  "salida": {
+    "tipo": "ninguno",
+    "dur": 1
+  },
+  "fondoEfecto": "blanco",
+  "paleta": {},
+  "rotulos": {
+    "plantilla": "arriba",
+    "gancho": "La muerte que no cupo bajo los cables",
+    "dato": "«Contra viento y marea» · Edwin Fernando Ramos · Pasto, 2024",
+    "cierre": "esto no está dibujado: es código",
+    "color": "oscuro",
+    "escala": 1,
+    "final": {
+      "texto": "",
+      "dur": 2.5
+    }
+  },
+  "pistas": [
+    {
+      "id": "p6v144h",
+      "vol": 1,
+      "desde": 0.5,
+      "recorte": 0,
+      "largo": 6,
+      "entra": 0,
+      "sale": 1,
+      "muda": false,
+      "tipo": "chip",
+      "fuente": "sanjuanito-muerte-coro",
+      "nombre": "sanjuanito-muerte-coro"
+    },
+    {
+      "id": "p0rerd3",
+      "vol": 0.6,
+      "desde": 0,
+      "recorte": 0,
+      "largo": null,
+      "entra": 0,
+      "sale": 0,
+      "muda": false,
+      "tipo": "ambiente",
+      "fuente": "ambiente",
+      "nombre": "Público y efectos"
+    }
+  ]
+}

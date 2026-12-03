@@ -1,0 +1,35 @@
+# Salidas que se regeneran
+salida/
+pruebas/
+*.mp4
+*.mov
+*.webm
+
+# Sonido: cache del sintetizador y audios subidos (pesan; el sonido sintetizado vive en el código)
+musica/canciones/
+musica/cache/
+audio/**/*.wav
+audio/**/*.mp3
+audio/**/*.ogg
+audio/**/*.m4a
+audio/**/*.flac
+audio/**/*.webm
+
+# Tablero de versiones: copias completas de cada versión (algunas pesan más de 1 MB)
+tablero/*/
+
+# Referencias de estilo (ilustraciones ajenas) y lo que se saca directamente de ellas
+referencias*/
+
+# Modelos viejos que se reemplazaron desde Blender
+modelos/_anteriores/
+
+# Herramientas
+node_modules/
+.playwright-mcp/
+motor-rust/target/
+__pycache__/
+*.pyc
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

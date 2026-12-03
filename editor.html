@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixelador</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Archivo:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Pixelador: cromo oscuro de taller (grafito cálido), el lienzo como una hoja blanca sobre la mesa,
+   un solo acento: el amarillo de señal del motor. Paneles: barra arriba, propiedades a la derecha, tiempo abajo. */
+:root {
+  --mesa: #121214; --cromo: #1b1b1f; --panel: #202025; --campo: #2a2a30; --campo-hover: #33333a;
+  --linea: #2f2f36; --texto: #ebe8e2; --tenue: #8f8b84; --apagado: #5d5a55;
+  --senal: #ffd60a; --senal-tinta: #1c1b19; --frio: #8b7cf6; --mal: #ff6b5e; --bien: #63d297;
+  --f-ui: "Archivo", "Segoe UI", system-ui, sans-serif; --f-num: "JetBrains Mono", Consolas, ui-monospace, monospace; --f-pix: "Silkscreen", "JetBrains Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--mesa); color: var(--texto); font: 12.5px/1.35 var(--f-ui); overflow: hidden; }
+button, select, input { font: inherit; color: inherit; }
+.app { display: grid; grid-template-columns: 1fr 312px; grid-template-rows: 46px 1fr 112px; height: 100%; }
+
+/* ---------- barra superior ---------- */
+.barra { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--cromo); border-bottom: 1px solid var(--linea); min-width: 0; }
+.marca { font: 13px var(--f-pix); letter-spacing: .02em; display: flex; align-items: center; gap: 8px; white-space: nowrap; margin-right: 6px; }
+.marca i { width: 14px; height: 14px; background: conic-gradient(var(--senal) 0 25%, transparent 0 50%, var(--senal) 0 75%, transparent 0); background-size: 7px 7px; display: inline-block; }
+.sep { width: 1px; height: 22px; background: var(--linea); }
+.etq { color: var(--tenue); font-size: 11px; white-space: nowrap; }
+.boton { height: 28px; padding: 0 11px; border: 1px solid var(--linea); background: var(--campo); border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.boton:hover { background: var(--campo-hover); }
+.boton[hidden] { display: none; }
+a.boton { text-decoration: none; }
+.boton.prim { background: var(--senal); color: var(--senal-tinta); border-color: var(--senal); font-weight: 600; }
+.boton.prim:hover { filter: brightness(1.06); }
+.boton:disabled { opacity: .5; cursor: wait; }
+.seg { display: inline-flex; background: var(--campo); border: 1px solid var(--linea); border-radius: 5px; padding: 2px; gap: 2px; }
+.seg button { border: 0; background: none; padding: 3px 9px; border-radius: 3px; cursor: pointer; color: var(--tenue); white-space: nowrap; }
+.seg button[aria-pressed=true] { background: var(--texto); color: var(--senal-tinta); }
+.seg button:hover:not([aria-pressed=true]) { color: var(--texto); }
+.empuje { flex: 1; }
+:focus-visible { outline: 2px solid var(--senal); outline-offset: 1px; }
+
+/* selector de proyecto */
+.proyecto { position: relative; }
+.proyecto > .boton { min-width: 168px; justify-content: space-between; }
+.proyecto > .boton b { font-weight: 600; }
+.menu { position: absolute; top: 34px; left: 0; width: 320px; background: var(--panel); border: 1px solid var(--linea); border-radius: 7px; box-shadow: 0 16px 40px #000a; padding: 6px; z-index: 30; }
+.menu[hidden] { display: none; }
+.menu .item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 5px; cursor: pointer; }
+.menu .item:hover, .menu .item[aria-current=true] { background: var(--campo); }
+.menu .item b { display: block; font-weight: 600; }
+.menu .item span { color: var(--tenue); font-size: 11px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .nuevo { display: flex; gap: 6px; padding: 8px 4px 2px; border-top: 1px solid var(--linea); margin-top: 6px; }
+.menu .nuevo input { flex: 1; min-width: 0; height: 28px; background: var(--campo); border: 1px solid var(--linea); border-radius: 5px; padding: 0 8px; }
+
+/* ---------- lienzo ---------- */
+.mesa { position: relative; overflow: hidden; background-color: var(--mesa);
+  background-image: radial-gradient(#2a2a30 1px, transparent 1.2px); background-size: 18px 18px; cursor: grab; touch-action: none; }
+.mesa.arrastrando { cursor: grabbing; }
+#lienzo { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zoom { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 2px; background: var(--cromo); border: 1px solid var(--linea); border-radius: 6px; padding: 3px; }
+.zoom button { width: 28px; height: 26px; border: 0; background: none; border-radius: 4px; cursor: pointer; font: 14px var(--f-num); color: var(--texto); }
+.zoom button:hover { background: var(--campo); }
+.zoom output { font: 11.5px var(--f-num); min-width: 52px; text-align: center; color: var(--tenue); }
+.zoom .ajustar { width: auto; padding: 0 9px; font: 11.5px var(--f-ui); }
+.pista { position: absolute; right: 12px; bottom: 14px; color: var(--apagado); font-size: 11px; pointer-events: none; }
+.cargando { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); font: 11px var(--f-pix); color: var(--senal); background: var(--cromo); padding: 4px 10px; border-radius: 4px; border: 1px solid var(--linea); }
+.cargando[hidden] { display: none; }
+.error { position: absolute; left: 12px; right: 12px; top: 12px; color: var(--mal); font: 12px var(--f-num); white-space: pre-wrap; }
+#vista, #vista2 { position: absolute; left: -10000px; top: 0; width: 400px; height: 400px; border: 0; }
+#comparar[aria-pressed=true] { background: var(--frio); border-color: var(--frio); color: #fff; }
+.seg.apagado { opacity: .4; pointer-events: none; }
+
+/* ---------- propiedades ---------- */
+.props { grid-row: 2 / 4; grid-column: 2; background: var(--panel); border-left: 1px solid var(--linea); overflow-y: auto; }
+.grupo { border-bottom: 1px solid var(--linea); padding: 12px 14px 14px; }
+.grupo h2 { font: 10px var(--f-pix); letter-spacing: .06em; color: var(--tenue); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; font-weight: 400; }
+.grupo h2 small { font: 10.5px var(--f-ui); letter-spacing: 0; color: var(--apagado); }
+.campos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.campos .ancho { grid-column: 1 / -1; }
+.nota { color: var(--tenue); font-size: 11.5px; margin: 8px 0 0; }
+.nota b { color: var(--texto); font-weight: 500; }
+
+/* campo numérico arrastrable, como en Blender: arrastra a los lados o haz clic y escribe */
+.num { position: relative; height: 30px; background: var(--campo); border: 1px solid transparent; border-radius: 5px; display: flex; align-items: center; padding: 0 9px; gap: 8px; cursor: ew-resize; user-select: none; overflow: hidden; }
+.num:hover { background: var(--campo-hover); }
+.num.editando { border-color: var(--senal); cursor: text; }
+.num .barra-relleno { position: absolute; inset: 0 auto 0 0; background: #ffffff0d; pointer-events: none; }
+.num label { color: var(--tenue); white-space: nowrap; pointer-events: none; position: relative; }
+.num input { position: relative; flex: 1; min-width: 0; text-align: right; background: none; border: 0; font: 12px var(--f-num); font-variant-numeric: tabular-nums; padding: 0; cursor: inherit; outline: none; }
+.num .u { color: var(--apagado); font: 11px var(--f-num); position: relative; pointer-events: none; }
+.num.bloqueado { opacity: .45; pointer-events: none; }
+.candado { height: 30px; border: 1px solid var(--linea); background: none; border-radius: 5px; cursor: pointer; color: var(--tenue); font-size: 11px; }
+.candado[aria-pressed=true] { color: var(--senal); border-color: #ffd60a55; }
+
+/* peso */
+.peso { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; background: var(--mesa); border-radius: 6px; padding: 10px 11px; font-size: 12px; }
+.peso dt { color: var(--tenue); }
+.peso dd { margin: 0; font: 12px var(--f-num); text-align: right; font-variant-numeric: tabular-nums; }
+.peso .grande { font-size: 15px; color: var(--senal); }
+
+/* efectos */
+.efx-cab { display: flex; justify-content: space-between; align-items: center; margin: 2px 0 6px; }
+.efx-cab span { color: var(--tenue); }
+.efx { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.efx button { aspect-ratio: 1; border: 1px solid var(--linea); background: var(--campo); border-radius: 5px; padding: 3px; cursor: pointer; display: grid; grid-template-rows: 1fr auto; gap: 2px; }
+.efx button[aria-pressed=true] { border-color: var(--senal); box-shadow: 0 0 0 1px var(--senal) inset; }
+.efx canvas { width: 100%; height: 100%; image-rendering: pixelated; border-radius: 2px; min-height: 0; }
+.efx small { font-size: 9.5px; color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fila { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.fila .num { flex: 1; }
+
+/* colores y modelos */
+.colores { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.color { position: relative; aspect-ratio: 1; border-radius: 5px; border: 1px solid #0006; cursor: pointer; overflow: hidden; }
+.color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.color:hover::after { content: attr(data-nombre); position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; background: #000a; color: #fff; text-align: center; padding: 1px 0; }
+.mods { display: grid; gap: 4px; }
+.mod { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 6px 8px; background: var(--campo); border-radius: 5px; }
+.mod b { font-weight: 500; display: block; }
+.mod span { font-size: 10.5px; color: var(--tenue); }
+.mod span.bl { color: var(--bien); }
+.mod .boton { height: 24px; padding: 0 8px; font-size: 11px; }
+
+/* ---------- línea de tiempo ---------- */
+.tiempo { grid-column: 1; grid-row: 3; background: var(--cromo); border-top: 1px solid var(--linea); display: grid; grid-template-columns: auto 1fr; min-width: 0; }
+.transporte { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 12px; border-right: 1px solid var(--linea); width: 150px; }
+.transporte .botones { display: flex; gap: 4px; }
+.transporte button { width: 32px; height: 28px; border: 1px solid var(--linea); background: var(--campo); border-radius: 5px; cursor: pointer; }
+.transporte button:hover { background: var(--campo-hover); }
+.transporte #play { width: 44px; background: var(--texto); color: var(--senal-tinta); border-color: var(--texto); }
+.reloj { font: 12px var(--f-num); font-variant-numeric: tabular-nums; }
+.reloj small { color: var(--tenue); }
+#pista { width: 100%; height: 100%; display: block; cursor: col-resize; touch-action: none; }
+/* ---------- pestaña Sonido: la línea de tiempo crece y debajo van las pistas de audio, alineadas con ella ---------- */
+.app.con-sonido { grid-template-rows: 46px 1fr minmax(260px, 40vh); }
+.app.con-sonido .tiempo { grid-template-rows: 112px 1fr; }
+.capas { grid-column: 1 / -1; display: grid; grid-template-rows: 36px 1fr; min-height: 0; border-top: 1px solid var(--linea); }
+.capas[hidden] { display: none; }
+.capas-cab { display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--linea); }
+.agregar { position: relative; }
+.agregar .menu { top: auto; bottom: 34px; max-height: 50vh; overflow-y: auto; }
+.menu-tit { margin: 8px 10px 2px; text-transform: uppercase; letter-spacing: .06em; font-size: 10px; }
+.filas { overflow-y: auto; min-height: 0; }
+.fila-pista { display: grid; grid-template-columns: 150px minmax(0, 1fr); height: 54px; overflow: hidden; border-bottom: 1px solid var(--linea); }
+.fila-pista .cab { padding: 6px 8px 6px 12px; border-right: 1px solid var(--linea); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fila-pista .nom { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fila-pista .nom b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.fila-pista .tipo { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.fila-pista .mini { display: flex; gap: 4px; align-items: center; font: 10.5px var(--f-num); color: var(--tenue); }
+.fila-pista .mini button { border: 1px solid var(--linea); background: var(--campo); border-radius: 3px; min-width: 20px; height: 18px; padding: 0 3px; cursor: pointer; font: 10px var(--f-num); color: var(--tenue); }
+.fila-pista .mini button[aria-pressed=true] { background: var(--senal); color: var(--senal-tinta); border-color: var(--senal); }
+.arrastre { cursor: ew-resize; padding: 0 4px; border-radius: 3px; background: var(--campo); color: var(--texto); user-select: none; touch-action: none; }
+.arrastre:hover { background: var(--campo-hover); }
+.fila-pista canvas { width: 100%; height: 54px; display: block; touch-action: none; min-width: 0; }
+.fila-pista.muda canvas { opacity: .35; }
+.sin-pistas { padding: 14px 12px; color: var(--tenue); }
+
+.aviso { position: fixed; left: 50%; top: 56px; transform: translateX(-50%) translateY(-6px); background: var(--texto); color: var(--senal-tinta); padding: 7px 14px; border-radius: 5px; font-weight: 500; opacity: 0; transition: opacity .18s, transform .18s; pointer-events: none; z-index: 50; }
+.aviso.ver { opacity: 1; transform: translateX(-50%); }
+.estado-render { font: 11px var(--f-num); color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.estado-render a { color: var(--senal); }
+
+/* ---------- tablero de versiones ---------- */
+.tablero { grid-column: 1; grid-row: 2 / 4; overflow-y: auto; background: var(--mesa); padding: 18px 20px 40px; position: relative; }
+.tablero[hidden] { display: none; }
+.tab-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+.tab-tit { font: 13px var(--f-pix); font-weight: 400; margin: 0 0 4px; }
+.tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.tarjeta { background: var(--panel); border: 1px solid var(--linea); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.tarjeta.activa { border-color: var(--senal); box-shadow: 0 0 0 1px var(--senal); }
+.tarjeta.hija { border-color: #8b7cf688; }
+.tarjeta .img { background: #fff; aspect-ratio: 9 / 12; display: grid; place-items: center; overflow: hidden; cursor: pointer; }
+.tarjeta .img img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.tarjeta .img span { color: #999; font-size: 11px; }
+.tarjeta .cuerpo { padding: 9px 10px 10px; display: grid; gap: 6px; }
+.tarjeta .fila1 { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.tarjeta b { font: 12px var(--f-pix); font-weight: 400; }
+.chip { font-size: 10px; padding: 1px 6px; border-radius: 9px; background: var(--campo); color: var(--tenue); white-space: nowrap; }
+.chip.variacion { color: var(--frio); } .chip.pedido { color: var(--senal); } .chip.respaldo { color: var(--apagado); }
+.tarjeta .nota-v { font-size: 11.5px; color: var(--tenue); min-height: 16px; cursor: text; overflow-wrap: anywhere; }
+.tarjeta .ped { font-size: 11px; padding: 5px 7px; border-radius: 4px; background: var(--mesa); border-left: 2px solid var(--senal); overflow-wrap: anywhere; }
+.tarjeta .ped.hecho { border-left-color: var(--bien); color: var(--tenue); }
+.tarjeta .botones { display: flex; flex-wrap: wrap; gap: 4px; }
+.tarjeta .botones .boton { height: 24px; padding: 0 7px; font-size: 11px; }
+.pedir { display: grid; gap: 6px; }
+.pedir[hidden] { display: none; }
+.tarjeta .img { aspect-ratio: 4 / 3; }
+.pedir textarea { width: 100%; min-height: 54px; resize: vertical; background: var(--campo); border: 1px solid var(--linea); border-radius: 5px; padding: 6px 8px; font: 12px var(--f-ui); }
+#vistaMini { position: absolute; left: -10000px; top: 0; width: 400px; height: 400px; border: 0; }
+/* ---------- referencias ---------- */
+.soltar { display: block; border: 1px dashed var(--apagado); border-radius: 6px; padding: 14px 10px; text-align: center; color: var(--tenue); font-size: 11.5px; cursor: pointer; }
+.soltar.encima { border-color: var(--senal); color: var(--texto); background: #ffd60a0d; }
+.etq-campo { display: block; color: var(--tenue); font-size: 11px; margin: 9px 0 3px; }
+.campo-area { width: 100%; resize: vertical; background: var(--campo); border: 1px solid var(--linea); border-radius: 5px; padding: 6px 8px; font: 12px var(--f-ui); }
+.campo-texto { width: 100%; margin-top: 6px; height: 28px; background: var(--campo); border: 1px solid var(--linea); border-radius: 5px; padding: 0 8px; }
+.refs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 8px; }
+.refs a { aspect-ratio: 1; border-radius: 4px; overflow: hidden; background: var(--campo); display: block; position: relative; }
+.refs img, .refs video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.refs a[data-nota]:hover::after { content: attr(data-nota); position: absolute; inset: auto 0 0 0; background: #000c; color: #fff; font-size: 9.5px; padding: 3px; }
+@media (prefers-reduced-motion: reduce) { .aviso { transition: none; } }
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 46px 55vh 112px auto; height: auto; overflow: auto; }
+  html, body { overflow: auto; }
+  .props { grid-row: 4; grid-column: 1; border-left: 0; }
+  .barra { overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="barra">
+    <div class="marca"><i></i>Pixelador</div>
+    <div class="seg" role="tablist" aria-label="Vista"><button data-vista="lienzo" aria-pressed="true">Lienzo</button><button data-vista="tablero" aria-pressed="false">Tablero <span id="cuentaVersiones"></span></button><button data-vista="sonido" aria-pressed="false">Sonido <span id="cuentaPistas"></span></button></div>
+    <div class="proyecto">
+      <button class="boton" id="proyBtn" aria-haspopup="true" aria-expanded="false"><span>Proyecto: <b id="proyNombre">—</b></span><span aria-hidden="true">▾</span></button>
+      <div class="menu" id="proyMenu" hidden>
+        <div id="proyLista"></div>
+        <form class="nuevo" id="nuevoForm"><input id="nuevoNombre" placeholder="nombre-del-proyecto" aria-label="Nombre del proyecto nuevo" pattern="[A-Za-z0-9_-]+"><button class="boton" type="submit">+ Nuevo</button></form>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <span class="etq">Motor</span>
+    <div class="seg" role="group" aria-label="Motor"><button data-motor="nuestro" aria-pressed="true" title="El motor modificado: lienzo libre, mallas, desvanecido">Nuestro</button><button data-motor="original" aria-pressed="false" title="Pixel Plays tal cual el repositorio: lienzo fijo 360×280, 10 px por unidad">Original</button></div>
+    <button class="boton" id="comparar" aria-pressed="false" title="Ver el motor original y el nuestro lado a lado">⇆ Comparar</button>
+    <span class="etq">Color</span>
+    <div class="seg" role="group" aria-label="Color"><button data-color="color" aria-pressed="true">Color</button><button data-color="gris" aria-pressed="false">Grises</button><button data-color="bn" aria-pressed="false" title="Blanco y negro de 1 bit, con tramado">B/N</button></div>
+    <div class="empuje"></div>
+    <span class="estado-render" id="estadoRender"></span>
+    <span class="etq" id="versionActual"></span>
+    <button class="boton" id="guardarVersion" title="Guarda lo que ves como una versión nueva en el tablero">+ Versión</button>
+    <button class="boton" id="guardar" title="Ctrl+S">Guardar</button>
+    <a class="boton" id="jugar" target="_blank" hidden title="Abre la versión jugable de esta escena">▶ Jugar</a>
+    <button class="boton" id="exportarJuego" hidden title="Un solo archivo HTML que se abre con doble clic, sin servidor">Exportar juego</button>
+    <button class="boton" id="png">Cuadro PNG</button>
+    <button class="boton prim" id="exportar">Exportar video</button>
+  </header>
+
+  <main class="mesa" id="mesa" aria-label="Lienzo: arrastra para mover, rueda para acercar">
+    <canvas id="lienzo"></canvas>
+    <div class="cargando" id="cargando">cargando escena…</div>
+    <div class="error" id="error"></div>
+    <div class="zoom">
+      <button id="zMenos" aria-label="Alejar">−</button><output id="zVal">100%</output><button id="zMas" aria-label="Acercar">+</button>
+      <button class="ajustar" id="zAjustar" title="F">Ajustar</button><button class="ajustar" id="z1" title="1">1:1</button>
+    </div>
+    <div class="pista">arrastra para mover · rueda para zoom · espacio para reproducir · ← → un fotograma</div>
+    <iframe id="vista" title="Motor de la escena" tabindex="-1"></iframe>
+    <iframe id="vista2" title="Motor original para comparar" tabindex="-1"></iframe>
+  </main>
+
+  <section class="tablero" id="tablero" hidden aria-label="Tablero de versiones">
+    <div class="tab-cab">
+      <div><h2 class="tab-tit">Versiones de <b id="tabProyecto"></b></h2><p class="nota">Abre una, varíala, o pídele cambios a Claude. Nada se borra: lo archivado queda en tablero/&lt;proyecto&gt;/_archivadas.</p></div>
+      <div class="acciones"><button class="boton" id="tabRecargar">Actualizar</button></div>
+    </div>
+    <div class="tarjetas" id="tarjetas"></div>
+    <iframe id="vistaMini" title="Generador de miniaturas" tabindex="-1"></iframe>
+  </section>
+  <section class="tiempo" aria-label="Línea de tiempo">
+    <div class="transporte">
+      <div class="botones"><button id="inicio" aria-label="Al inicio">⏮</button><button id="play" aria-label="Reproducir">▶</button><button id="fin" aria-label="Al final">⏭</button></div>
+      <div class="reloj" id="reloj">0.00 s <small>· f 0</small></div>
+    </div>
+    <canvas id="pista" aria-label="Línea de tiempo: arrastra para moverte; arrastra los bordes de los efectos para cambiar su duración"></canvas>
+    <div class="capas" id="capas" hidden>
+      <div class="capas-cab">
+        <div class="agregar">
+          <button class="boton" id="pistaMas" aria-haspopup="true" aria-expanded="false">+ Pista</button>
+          <div class="menu" id="pistaMenu" hidden>
+            <p class="etq menu-tit">Sintetizador chip</p><div id="listaCanciones"></div>
+            <p class="etq menu-tit">Audio propio</p>
+            <label class="item" style="cursor:pointer"><b>Subir audio…</b><span>mp3, wav, ogg, m4a: una canción, una voz, un ambiente</span><input type="file" id="audioArchivo" accept="audio/*" hidden></label>
+            <div id="listaAudios"></div>
+            <p class="etq menu-tit">Ambiente</p>
+            <button class="item" id="pistaAmbiente"><b>Público y efectos</b><span>el murmullo de la calle, el talco y los gritos del video</span></button>
+          </div>
+        </div>
+        <span class="etq" id="capasNota">Arrastra un bloque para moverlo y sus bordes para recortarlo. Suena con ▶ o espacio.</span>
+      </div>
+      <div class="filas" id="filas"></div>
+    </div>
+  </section>
+
+  <aside class="props" aria-label="Propiedades">
+    <div class="grupo">
+      <h2>Lienzo <small id="notaMotor"></small></h2>
+      <div class="campos">
+        <div class="num" data-k="w" data-min="64" data-max="1080" data-step="2" data-pas="2"><label>Ancho</label><input inputmode="numeric"><span class="u">px</span></div>
+        <div class="num" data-k="h" data-min="64" data-max="1920" data-step="2" data-pas="2"><label>Alto</label><input inputmode="numeric"><span class="u">px</span></div>
+        <button class="candado ancho" id="candado" aria-pressed="true">Proporción 9:16 fija</button>
+        <div class="num" data-k="s" data-min="4" data-max="80" data-step="1" data-pas=".08"><label>Px por unidad</label><input inputmode="decimal"></div>
+        <div class="num" data-k="originY" data-min="-600" data-max="600" data-step="2" data-pas="1"><label>Cámara ↕</label><input inputmode="numeric"></div>
+      </div>
+      <p class="nota" id="notaPix"></p>
+    </div>
+
+    <div class="grupo">
+      <h2>Estilo</h2>
+      <div class="campos">
+        <div class="seg ancho" role="group" aria-label="Sombreado" style="justify-self:start"><button data-suave="1" aria-pressed="true">Sombreado suave</button><button data-suave="0" aria-pressed="false">Facetas</button></div>
+        <div class="num" data-k="dither" data-min="0" data-max="2" data-step=".05" data-pas=".01"><label>Tramado</label><input inputmode="decimal"></div>
+        <div class="num" data-k="shadowX" data-min="0" data-max="3" data-step=".05" data-pas=".01"><label>Sombra</label><input inputmode="decimal"></div>
+        <div class="num ancho" data-k="shadowY" data-min="-1.5" data-max="1.5" data-step=".02" data-pas=".01"><label>Sombra hacia el lado</label><input inputmode="decimal"></div>
+      </div>
+    </div>
+
+    <div class="grupo">
+      <h2>Cámara y color <small>paletas en paletas.js</small></h2>
+      <div class="campos">
+        <div class="seg ancho" role="group" aria-label="Lado" style="justify-self:start"><button data-giro="0" aria-pressed="true">Lado 1</button><button data-giro="1" aria-pressed="false">Lado 2</button><button data-giro="2" aria-pressed="false">Lado 3</button><button data-giro="3" aria-pressed="false">Lado 4</button></div>
+        <div class="seg" role="group" aria-label="Espejo" style="justify-self:start"><button data-espejo="0" aria-pressed="true">Normal</button><button data-espejo="1" aria-pressed="false">Espejo</button></div>
+        <div class="num" data-k="elev" data-min="8" data-max="82" data-step="1" data-pas=".2" title="14 = a ras del piso · 30 = la de siempre · 60 = desde arriba"><label>Altura cámara</label><input inputmode="numeric"><span class="u">°</span></div>
+        <div class="seg ancho" role="group" aria-label="Paleta" id="gamas" style="justify-self:start;flex-wrap:wrap"></div>
+        <div class="fila ancho" style="gap:8px;align-items:center"><label for="fondoColor">Fondo</label><input type="color" id="fondoColor" value="#ffffff"><button class="boton" id="fondoPaleta" type="button">el de la paleta</button></div>
+      </div>
+    </div>
+
+    <div class="grupo">
+      <h2>Tiempo y peso</h2>
+      <div class="campos">
+        <div class="num" data-k="dur" data-min=".5" data-max="120" data-step=".5" data-pas=".05"><label>Duración</label><input inputmode="decimal"><span class="u">s</span></div>
+        <div class="num" data-k="fps" data-min="6" data-max="60" data-step="1" data-pas=".2"><label>Fotogramas/s</label><input inputmode="numeric"></div>
+        <div class="num ancho" data-k="escalaSalida" data-min="1" data-max="12" data-step="1" data-pas=".05" title="Cada píxel del arte se vuelve N×N píxeles del video. No cambia el dibujo, solo el tamaño."><label>Tamaño del video ×</label><input inputmode="numeric"><span class="u" id="salidaPx"></span></div>
+        <div class="num ancho" data-k="cuadros" data-min="1" data-max="7200" data-step="1" data-pas="1"><label>Fotogramas en total</label><input inputmode="numeric"></div>
+      </div>
+      <dl class="peso" id="peso" style="margin:10px 0 0"></dl>
+    </div>
+
+    <div class="grupo">
+      <h2>Efectos <small>se ven en la vista y en el video</small></h2>
+      <div class="efx-cab"><span>Entrada</span></div>
+      <div class="efx" id="efxEntrada"></div>
+      <div class="fila"><div class="num" data-k="entrada.dur" data-min="0" data-max="20" data-step=".1" data-pas=".02"><label>Dura</label><input inputmode="decimal"><span class="u">s</span></div></div>
+      <div class="efx-cab" style="margin-top:12px"><span>Salida</span></div>
+      <div class="efx" id="efxSalida"></div>
+      <div class="fila"><div class="num" data-k="salida.dur" data-min="0" data-max="20" data-step=".1" data-pas=".02"><label>Dura</label><input inputmode="decimal"><span class="u">s</span></div>
+        <div class="seg" role="group" aria-label="Color del efecto"><button data-fondo="blanco" aria-pressed="true">a blanco</button><button data-fondo="negro" aria-pressed="false">a negro</button></div></div>
+      <p class="nota">¿Quieres otro efecto? Descríbelo en el chat y lo agrego aquí.</p>
+    </div>
+
+    <div class="grupo">
+      <h2>Colores <small><button class="boton" id="coloresReset" style="height:22px;font-size:10.5px">Originales</button></small></h2>
+      <div class="colores" id="colores"></div>
+    </div>
+
+    <div class="grupo">
+      <h2>Modelos · Blender <small><button class="boton" id="abrirTodos" style="height:22px;font-size:10.5px">Abrir todo</button></small></h2>
+      <div class="mods" id="modelos"></div>
+      <p class="nota">En Blender: tecla <b>N</b> → pestaña <b>Píxeles</b> → <b>Enviar a píxeles</b>. Llega aquí solo.</p>
+    </div>
+
+    <div class="grupo" id="grupoRotulos">
+      <h2>Rótulos <small><label style="cursor:pointer"><input type="checkbox" id="zonasIG" checked> zonas de Instagram</label></small></h2>
+      <div class="seg" role="group" aria-label="Plantilla de rótulos" style="flex-wrap:wrap"><button data-plantilla="arriba" aria-pressed="true">Arriba</button><button data-plantilla="centrado" aria-pressed="false">Centrado</button><button data-plantilla="titular" aria-pressed="false">Titular</button><button data-plantilla="ninguno" aria-pressed="false">Ninguno</button></div>
+      <label class="etq-campo" for="rGancho">Gancho</label><textarea class="campo-area" id="rGancho" rows="2" placeholder="La frase que frena el dedo"></textarea>
+      <label class="etq-campo" for="rDato">Dato</label><input class="campo-texto" id="rDato" placeholder="Lugar · fecha">
+      <label class="etq-campo" for="rCierre">Cierre</label><input class="campo-texto" id="rCierre" placeholder="esto no está dibujado: es código">
+      <label class="etq-campo" for="rFinal">Tarjeta final</label><input class="campo-texto" id="rFinal" placeholder="Ej.: juega en el link de la bio">
+      <div class="fila"><div class="num" data-k="rotulos.final.dur" data-min="0" data-max="10" data-step=".5" data-pas=".02"><label>La final dura</label><input inputmode="decimal"><span class="u">s</span></div>
+        <div class="num" data-k="rotulos.escala" data-min=".6" data-max="2" data-step=".05" data-pas=".005"><label>Letra ×</label><input inputmode="decimal"></div></div>
+      <div class="fila"><span class="etq">Color</span><div class="seg" role="group" aria-label="Color de los rótulos"><button data-rcolor="oscuro" aria-pressed="true">Oscuro</button><button data-rcolor="claro" aria-pressed="false">Claro</button></div></div>
+    </div>
+
+    <div class="grupo">
+      <h2>Referencias <small>fotos y videos para Claude</small></h2>
+      <label class="soltar" id="soltar"><input type="file" id="refArchivo" accept="image/*,video/*" multiple hidden>Arrastra aquí imágenes o videos, o haz clic para elegirlos</label>
+      <input class="campo-texto" id="refNota" placeholder="Nota opcional: qué tomar de esta referencia">
+      <div class="refs" id="refs"></div>
+    </div>
+
+    <div class="grupo">
+      <h2>Video</h2>
+      <p class="nota">El video usa lo guardado. <b>Exportar</b> guarda primero.</p>
+    </div>
+  </aside>
+</div>
+<div class="aviso" id="aviso" role="status"></div>
+<script src="paletas.js"></script>
+<script src="efectos.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), $$ = s => [...document.querySelectorAll(s)];
+const BASE = { w: 360, h: 640, s: 15, originY: 0, shadowX: 1.3, shadowY: -.12, dither: .7, suave: 1, motor: 'nuestro', modoColor: 'color',
+  fps: 30, dur: 6, entrada: { tipo: 'ninguno', dur: 1 }, salida: { tipo: 'ninguno', dur: 1 }, fondoEfecto: 'blanco', paleta: {}, rotulos: {},
+  giro: 0, espejo: 0, elev: 30, gama: 'original', fondo: '' };
+const ORIGINAL = { w: 360, h: 280, s: 10 }; // lienzo fijo del motor original
+const ESTRUCTURA = new Set(['w', 'h', 's', 'originY', 'shadowX', 'shadowY', 'dither', 'suave', 'motor', 'paleta', 'fps', 'dur', 'giro', 'espejo', 'elev', 'gama', 'fondo']);
+let proyecto = new URLSearchParams(location.search).get('escena') || 'jaguar';
+let cfg = structuredClone(BASE), proyectos = [], modelosMtime = {}, t = 0, play = false, msPorCuadro = 0, recargarT = null;
+const aviso = txt => { const a = $('aviso'); a.textContent = txt; a.classList.add('ver'); clearTimeout(a._t); a._t = setTimeout(() => a.classList.remove('ver'), 2400); };
+const api = (r, cuerpo) => fetch(r, cuerpo === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) }).then(x => x.json());
+const hex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+const deHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const vw = () => $('vista').contentWindow, sc = () => vw()?.__escena;
+const leer = k => k.split('.').reduce((o, p) => o?.[p], cfg);
+const escribir = (k, v) => { const p = k.split('.'); let o = cfg; while (p.length > 1) o = o[p.shift()]; o[p[0]] = v; };
+const tam = () => cfg.motor === 'original' ? ORIGINAL : cfg;
+const escala = () => Math.max(1, Math.round(cfg.escalaSalida || 1080 / tam().w));
+const cuadros = () => Math.max(1, Math.round(cfg.dur * cfg.fps));
+
+/* ---------- proyecto ---------- */
+async function abrirProyecto(nombre) {
+  proyecto = nombre;
+  history.replaceState(null, '', '?escena=' + nombre);
+  $('proyNombre').textContent = nombre;
+  const fuente = await fetch('escenas/' + nombre + '.js', { cache: 'no-store' }).then(r => r.text());
+  const base = structuredClone(BASE);
+  const m = fuente.match(/\/\/ @escena (.*)/);
+  if (m) for (const [, k, v] of m[1].matchAll(/(\w+)=([-\d.]+)/g)) base[k] = +v;
+  const d = fuente.match(/DUR = SCENE\.dur \|\| ([\d.]+)/); if (d) base.dur = +d[1];
+  const guardado = await api('/api/ajustes/' + nombre);
+  cfg = { ...base, ...guardado, entrada: { ...base.entrada, ...guardado.entrada }, salida: { ...base.salida, ...guardado.salida }, paleta: { ...(guardado.paleta || {}) } };
+  t = Math.min(t, cfg.dur);
+  pintarTodo(); recargar(true); ajustarAlCargar = true;
+}
+async function listarProyectos() {
+  proyectos = await api('/api/escenas');
+  $('proyLista').innerHTML = '';
+  for (const p of proyectos) {
+    const b = document.createElement('button');
+    b.className = 'item'; b.setAttribute('aria-current', p.nombre === proyecto);
+    b.innerHTML = `<b></b><span></span>`; b.querySelector('b').textContent = p.nombre; b.querySelector('span').textContent = p.descripcion;
+    b.onclick = () => { $('proyMenu').hidden = true; $('proyBtn').setAttribute('aria-expanded', 'false'); abrirProyecto(p.nombre); };
+    $('proyLista').appendChild(b);
+  }
+}
+$('proyBtn').onclick = e => { e.stopPropagation(); const m = $('proyMenu'); m.hidden = !m.hidden; $('proyBtn').setAttribute('aria-expanded', String(!m.hidden)); if (!m.hidden) listarProyectos(); };
+document.addEventListener('click', e => { if (!e.target.closest('.proyecto')) { $('proyMenu').hidden = true; $('proyBtn').setAttribute('aria-expanded', 'false'); } });
+$('nuevoForm').onsubmit = async e => {
+  e.preventDefault();
+  const nombre = $('nuevoNombre').value.trim().replace(/\s+/g, '-');
+  const r = await api('/api/nuevo', { nombre });
+  if (r.error) return aviso(r.error);
+  $('nuevoNombre').value = ''; $('proyMenu').hidden = true; aviso('Proyecto creado: ' + nombre); abrirProyecto(nombre);
+};
+
+/* ---------- la vista (motor en un iframe escondido; aquí solo se copia su lienzo) ---------- */
+function recargar(ya) {
+  clearTimeout(recargarT);
+  recargarT = setTimeout(() => {
+    $('cargando').hidden = false; $('error').textContent = '';
+    // en modo comparar, la vista principal es siempre la nuestra y la segunda es la original
+    const motorPrincipal = comparar ? 'nuestro' : cfg.motor;
+    const c = { ...cfg, motor: motorPrincipal, ...(motorPrincipal === 'original' ? ORIGINAL : {}) };
+    const ver = typeof versionAbierta !== 'undefined' && versionAbierta ? `&version=${versionAbierta}` : '';
+    $('vista').src = `vista.html?escena=${proyecto}${ver}&v=${Date.now()}#` + encodeURIComponent(JSON.stringify(c));
+    if (comparar) $('vista2').src = `vista.html?escena=${proyecto}${ver}&v=${Date.now()}#` + encodeURIComponent(JSON.stringify({ ...cfg, motor: 'original', ...ORIGINAL }));
+  }, ya ? 0 : 280);
+}
+let comparar = false;
+$('comparar').onclick = () => {
+  comparar = !comparar;
+  $('comparar').setAttribute('aria-pressed', String(comparar));
+  document.querySelector('.seg[aria-label=Motor]').classList.toggle('apagado', comparar);
+  if (!comparar) $('vista2').src = 'about:blank';
+  ajustarAlCargar = true; recargar(true);
+};
+const vw2 = () => comparar ? $('vista2').contentWindow : null;
+let ajustarAlCargar = true;
+addEventListener('message', e => {
+  if (e.data?.tipo !== 'vista-lista') return;
+  if (e.source === $('vista2').contentWindow) { dibujarCuadro(); if (ajustarAlCargar) ajustar(); return; }
+  $('cargando').hidden = true;
+  const err = vw().document.getElementById('error')?.textContent; if (err) $('error').textContent = err;
+  $('notaMotor').textContent = (cfg.motor === 'original' && !comparar ? 'motor original: 360×280 fijo · ' : '') + 'núcleo ' + (vw().__nucleo || 'JavaScript');
+  pintarColores(); pintarModelos(); dibujarCuadro();
+  if (ajustarAlCargar) { ajustar(); ajustarAlCargar = false; }
+});
+function dibujarCuadro() {
+  const s = sc(); if (!s?.ver) return;
+  const s2 = vw2()?.__escena; if (s2?.ver) s2.ver(t);
+  const t0 = performance.now(); s.ver(t); msPorCuadro = msPorCuadro ? msPorCuadro * .8 + (performance.now() - t0) * .2 : performance.now() - t0;
+  pintarLienzo(); pintarPista(); pintarReloj();
+  if (!play) pintarPeso(); // el tiempo de render se estima con lo que tarda la vista en dibujar
+}
+
+/* ---------- lienzo con mover y zoom ---------- */
+const vista = { x: 0, y: 0, z: 1 };
+const lienzo = $('lienzo'), g = lienzo.getContext('2d');
+function tamLienzo() { const r = $('mesa').getBoundingClientRect(), dpr = devicePixelRatio || 1; lienzo.width = r.width * dpr; lienzo.height = r.height * dpr; pintarLienzo(); }
+function pintarLienzo() {
+  const dpr = devicePixelRatio || 1;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, lienzo.width, lienzo.height);
+  // en modo comparar: la original a la izquierda y la nuestra a la derecha, alineadas arriba
+  const hojas = [];
+  const a2 = vw2()?.document?.getElementById('c'), a1 = vw()?.document?.getElementById('c');
+  if (comparar && a2?.width) hojas.push({ arte: a2, x: 0, nombre: 'Original · Pixel Plays' });
+  if (a1?.width) hojas.push({ arte: a1, x: hojas.length ? a2.width + 40 : 0, nombre: comparar ? 'Nuestro' : '' });
+  for (const h of hojas) pintarHoja(h.arte, h.x, h.nombre, dpr);
+  $('zVal').textContent = Math.round(vista.z * 100) + '%';
+}
+function pintarHoja(arte, ox, nombre, dpr) {
+  g.setTransform(dpr * vista.z, 0, 0, dpr * vista.z, dpr * (vista.x + ox * vista.z), dpr * vista.y);
+  if (nombre) { g.shadowColor = 'transparent'; g.fillStyle = '#8f8b84'; g.font = `${11 / vista.z}px Archivo, sans-serif`; g.fillText(nombre, 0, -8 / vista.z); }
+  g.imageSmoothingEnabled = false;
+  g.shadowColor = '#0008'; g.shadowBlur = 30 / vista.z; g.shadowOffsetY = 8 / vista.z;
+  g.fillStyle = cfg.fondoEfecto === 'negro' && cfg.modoColor !== 'color' ? '#191b1c' : '#fff'; g.fillRect(0, 0, arte.width, arte.height);
+  g.shadowColor = 'transparent';
+  g.drawImage(arte, 0, 0);
+  // borde fino de la hoja y, de cerca, la cuadrícula de píxeles
+  g.lineWidth = 1 / vista.z; g.strokeStyle = '#ffffff22'; g.strokeRect(0, 0, arte.width, arte.height);
+  if (vista.z >= 8) {
+    g.strokeStyle = '#00000018'; g.beginPath();
+    const r = $('mesa').getBoundingClientRect();
+    const x0 = Math.max(0, Math.floor(-vista.x / vista.z)), x1 = Math.min(arte.width, Math.ceil((r.width - vista.x) / vista.z));
+    const y0 = Math.max(0, Math.floor(-vista.y / vista.z)), y1 = Math.min(arte.height, Math.ceil((r.height - vista.y) / vista.z));
+    for (let x = x0; x <= x1; x++) { g.moveTo(x, y0); g.lineTo(x, y1); }
+    for (let y = y0; y <= y1; y++) { g.moveTo(x0, y); g.lineTo(x1, y); }
+    g.stroke();
+  }
+}
+function ajustar() {
+  const r = $('mesa').getBoundingClientRect(), a = comparar ? { w: ORIGINAL.w + 40 + cfg.w, h: Math.max(ORIGINAL.h, cfg.h) } : tam();
+  const z = Math.min((r.width - 60) / a.w, (r.height - 70) / a.h);
+  vista.z = z >= 1 ? Math.floor(z) : z; vista.x = (r.width - a.w * vista.z) / 2; vista.y = (r.height - a.h * vista.z) / 2 + 8; pintarLienzo();
+}
+function zoomEn(f, px, py) {
+  const r = $('mesa').getBoundingClientRect();
+  if (px == null) { px = r.width / 2; py = r.height / 2; }
+  const z = Math.min(40, Math.max(.1, vista.z * f));
+  vista.x = px - (px - vista.x) * z / vista.z; vista.y = py - (py - vista.y) * z / vista.z; vista.z = z; pintarLienzo();
+}
+const mesa = $('mesa');
+mesa.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = mesa.getBoundingClientRect();
+  if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomEn(Math.pow(1.0018, -e.deltaY * (e.ctrlKey ? 3 : 1)), e.clientX - r.left, e.clientY - r.top);
+  else { vista.x -= e.deltaX; pintarLienzo(); }
+}, { passive: false });
+let arrastre = null;
+mesa.addEventListener('pointerdown', e => { if (e.target.closest('.zoom')) return; arrastre = { x: e.clientX, y: e.clientY, vx: vista.x, vy: vista.y }; mesa.setPointerCapture(e.pointerId); mesa.classList.add('arrastrando'); });
+mesa.addEventListener('pointermove', e => { if (!arrastre) return; vista.x = arrastre.vx + e.clientX - arrastre.x; vista.y = arrastre.vy + e.clientY - arrastre.y; pintarLienzo(); });
+const soltar = () => { arrastre = null; mesa.classList.remove('arrastrando'); };
+mesa.addEventListener('pointerup', soltar); mesa.addEventListener('pointercancel', soltar);
+mesa.addEventListener('dblclick', e => { if (!e.target.closest('.zoom')) ajustar(); });
+$('zMas').onclick = () => zoomEn(1.25); $('zMenos').onclick = () => zoomEn(.8); $('zAjustar').onclick = ajustar;
+$('z1').onclick = () => { const r = mesa.getBoundingClientRect(), a = tam(); vista.z = 1; vista.x = (r.width - a.w) / 2; vista.y = (r.height - a.h) / 2; pintarLienzo(); };
+new ResizeObserver(tamLienzo).observe(mesa);
+
+/* ---------- campos numéricos: arrastrar a los lados o escribir ---------- */
+function decimales(paso) { const s = String(paso); return s.includes('.') ? s.split('.')[1].length : 0; }
+for (const el of $$('.num')) {
+  const k = el.dataset.k, min = +el.dataset.min, max = +el.dataset.max, paso = +el.dataset.step, pas = +el.dataset.pas, inp = el.querySelector('input');
+  const relleno = document.createElement('span'); relleno.className = 'barra-relleno'; el.prepend(relleno);
+  el._pintar = () => {
+    const v = k === 'cuadros' ? cuadros() : k === 'escalaSalida' ? escala() : leer(k);
+    if (document.activeElement !== inp) inp.value = (+v).toFixed(decimales(paso));
+    relleno.style.width = Math.max(0, Math.min(1, (v - min) / (max - min))) * 100 + '%';
+    el.classList.toggle('bloqueado', cfg.motor === 'original' && ['w', 'h', 's'].includes(k));
+  };
+  const poner = v => {
+    v = Math.min(max, Math.max(min, Math.round(v / paso) * paso));
+    cambiar(k, +v.toFixed(6));
+  };
+  let ini = null;
+  el.addEventListener('pointerdown', e => {
+    if (el.classList.contains('editando')) return;
+    e.preventDefault(); ini = { x: e.clientX, v: k === 'cuadros' ? cuadros() : k === 'escalaSalida' ? escala() : leer(k), movio: false }; el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!ini) return;
+    const dx = e.clientX - ini.x; if (Math.abs(dx) > 3) ini.movio = true;
+    if (ini.movio) poner(ini.v + dx * pas * (e.shiftKey ? 10 : e.altKey ? .1 : 1));
+  });
+  el.addEventListener('pointerup', () => {
+    if (ini && !ini.movio) { el.classList.add('editando'); inp.focus(); inp.select(); }
+    ini = null;
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { inp.blur(); }
+    if (e.key === 'Escape') { el._pintar(); inp.blur(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); poner((k === 'cuadros' ? cuadros() : leer(k)) + (e.key === 'ArrowUp' ? 1 : -1) * paso * (e.shiftKey ? 10 : 1)); }
+  });
+  inp.addEventListener('blur', () => { el.classList.remove('editando'); const v = parseFloat(inp.value.replace(',', '.')); if (!isNaN(v)) poner(v); el._pintar(); });
+}
+function cambiar(k, v) {
+  if (k === 'cuadros') { cfg.dur = +(v / cfg.fps).toFixed(3); k = 'dur'; }
+  else escribir(k, v);
+  if (k === 'w' && $('candado').getAttribute('aria-pressed') === 'true') cfg.h = Math.round(cfg.w * 16 / 9 / 2) * 2;
+  if (k === 'h' && $('candado').getAttribute('aria-pressed') === 'true') cfg.w = Math.round(cfg.h * 9 / 16 / 2) * 2;
+  aplicar(k.split('.')[0]);
+}
+// los efectos y el color cambian al instante; lo demás vuelve a armar la escena
+function aplicar(k) {
+  const pp = vw()?.PP_SCENE;
+  if (pp) Object.assign(pp, structuredClone({ entrada: cfg.entrada, salida: cfg.salida, modoColor: cfg.modoColor, fondoEfecto: cfg.fondoEfecto, dur: cfg.dur }));
+  t = Math.min(t, cfg.dur);
+  pintarTodo();
+  if (ESTRUCTURA.has(k)) recargar(); else dibujarCuadro();
+}
+$('candado').onclick = () => { const b = $('candado'), on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.textContent = on ? 'Proporción 9:16 fija' : 'Proporción libre'; };
+
+// botones de opciones
+const opcion = (attr, k, conv = v => v) => $$(`[data-${attr}]`).forEach(b => b.addEventListener('click', () => { escribir(k, conv(b.dataset[attr])); if (k === 'motor') ajustarAlCargar = true; aplicar(k); }));
+// paletas: los botones salen de paletas.js (se carga arriba, en la cabecera)
+for (const [k, g] of Object.entries(window.PIXELADOR_GAMAS || { original: { nombre: 'Original' } })) {
+  const b = document.createElement('button'); b.dataset.gama = k; b.textContent = g.nombre || k; b.setAttribute('aria-pressed', 'false');
+  if (g.fondo) b.style.boxShadow = `inset 0 -4px 0 rgb(${g.fondo.join(',')})`;
+  $('gamas').appendChild(b);
+}
+opcion('motor', 'motor'); opcion('color', 'modoColor'); opcion('suave', 'suave', Number); opcion('fondo', 'fondoEfecto');
+opcion('giro', 'giro', Number); opcion('espejo', 'espejo', Number); opcion('gama', 'gama');
+$('fondoColor').addEventListener('change', e => { escribir('fondo', e.target.value); aplicar('fondo'); });
+$('fondoPaleta').onclick = () => { escribir('fondo', ''); aplicar('fondo'); };
+function pintarOpciones() {
+  const marcar = (attr, val) => $$(`[data-${attr}]`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  marcar('motor', cfg.motor); marcar('color', cfg.modoColor); marcar('suave', cfg.suave); marcar('fondo', cfg.fondoEfecto);
+  marcar('giro', cfg.giro || 0); marcar('espejo', cfg.espejo || 0); marcar('gama', cfg.gama || 'original');
+  const gm = (window.PIXELADOR_GAMAS || {})[cfg.gama || 'original'], f = cfg.fondo || (gm && gm.fondo ? '#' + gm.fondo.map(v => v.toString(16).padStart(2, '0')).join('') : '#ffffff');
+  $('fondoColor').value = f;
+}
+
+/* ---------- efectos con miniaturas animadas ---------- */
+const MINI = 40;
+function hacerEfectos(donde, cual) {
+  const box = $(donde); box.innerHTML = '';
+  for (const [tipo, nombre] of Object.entries(FX_TIPOS)) {
+    const b = document.createElement('button'); b.dataset.tipo = tipo; b.title = nombre;
+    b.innerHTML = `<canvas width="${MINI}" height="${MINI}"></canvas><small>${nombre.replace(' (Bayer)', '').replace(' isométrico', '')}</small>`;
+    b.onclick = () => { cfg[cual].tipo = tipo; if (!cfg[cual].dur) cfg[cual].dur = 1; aplicar(cual); if (tipo !== 'ninguno') { t = cual === 'entrada' ? 0 : Math.max(0, cfg.dur - cfg[cual].dur); dibujarCuadro(); } };
+    box.appendChild(b);
+  }
+}
+hacerEfectos('efxEntrada', 'entrada'); hacerEfectos('efxSalida', 'salida');
+// cada miniatura muestra su efecto en bucle sobre un pequeño diorama de colores
+const muestra = (() => { const c = document.createElement('canvas'); c.width = c.height = MINI; const x = c.getContext('2d'); x.fillStyle = '#e9e4d8'; x.fillRect(0, 0, MINI, MINI);
+  x.fillStyle = '#d6407a'; x.beginPath(); x.arc(20, 17, 9, 0, 7); x.fill(); x.fillStyle = '#ffd60a'; x.fillRect(8, 28, 24, 5); x.fillStyle = '#3a6f9a'; x.fillRect(4, 33, 32, 3); return x.getImageData(0, 0, MINI, MINI); })();
+function animarMinis(now) {
+  const k = (Math.sin(now / 700) * .5 + .5);
+  for (const b of $$('.efx button')) {
+    const cv = b.querySelector('canvas'), x = cv.getContext('2d'), img = new ImageData(new Uint8ClampedArray(muestra.data), MINI, MINI), tipo = b.dataset.tipo;
+    const blk = tipo === 'pixelado' ? 1 + Math.round(k * k * 7) : 1;
+    for (let y = 0; y < MINI; y++) for (let xx = 0; xx < MINI; xx++) {
+      const i = (y * MINI + xx) * 4;
+      if (blk > 1) { const sx = Math.min(MINI - 1, Math.floor(xx / blk) * blk), sy = Math.min(MINI - 1, Math.floor(y / blk) * blk), j = (sy * MINI + sx) * 4; for (let c = 0; c < 3; c++) img.data[i + c] = muestra.data[j + c]; }
+      if (tipo !== 'ninguno' && fxTapa(tipo, xx, y, MINI, MINI, k, true)) { img.data[i] = img.data[i + 1] = img.data[i + 2] = cfg.fondoEfecto === 'negro' ? 25 : 255; }
+    }
+    x.putImageData(img, 0, 0);
+  }
+  requestAnimationFrame(animarMinis);
+}
+requestAnimationFrame(animarMinis);
+
+/* ---------- colores y modelos ---------- */
+function pintarColores() {
+  const box = $('colores'), pal = sc()?.paleta; box.innerHTML = '';
+  if (!pal) { box.innerHTML = '<p class="nota" style="grid-column:1/-1">Esta escena no tiene colores editables.</p>'; return; }
+  for (const [k, v] of Object.entries(pal)) {
+    const d = document.createElement('label'); d.className = 'color'; d.dataset.nombre = k; d.style.background = hex(v); d.title = k;
+    d.innerHTML = `<input type="color" value="${hex(v)}" aria-label="Color ${k}">`;
+    d.querySelector('input').addEventListener('change', e => { cfg.paleta[k] = deHex(e.target.value); d.style.background = e.target.value; aplicar('paleta'); });
+    box.appendChild(d);
+  }
+}
+$('coloresReset').onclick = () => { cfg.paleta = {}; aplicar('paleta'); };
+async function pintarModelos() {
+  const s = sc(), mod = await api('/api/modelos'), box = $('modelos'); box.innerHTML = '';
+  const nombres = Object.keys(s?.mallas || {});
+  if (!nombres.length) box.innerHTML = '<p class="nota">Esta escena no tiene modelos.</p>';
+  for (const n of nombres) {
+    const bl = !!mod[n], d = document.createElement('div'); d.className = 'mod';
+    d.innerHTML = `<div><b>${n.replace(/_/g, ' ')}</b><span class="${bl ? 'bl' : ''}">${bl ? 'de Blender · ' + new Date(mod[n].mtime).toLocaleTimeString() : 'en código · ' + s.mallas[n].f.length + ' triángulos'}</span></div>
+      <div><button class="boton" data-a="b">Blender</button>${bl ? ' <button class="boton" data-a="c" title="Volver a la versión en código">Código</button>' : ''}</div>`;
+    d.querySelector('[data-a=b]').onclick = () => abrirEnBlender([n]);
+    const c = d.querySelector('[data-a=c]'); if (c) c.onclick = async () => { await api('/api/volver/' + n, {}); aviso(n + ': vuelve la versión en código'); recargar(true); };
+    box.appendChild(d);
+  }
+  modelosMtime = Object.fromEntries(Object.entries(mod).map(([k, v]) => [k, v.mtime]));
+}
+async function abrirEnBlender(nombres) {
+  const w = vw(), s = w.__escena;
+  for (const n of nombres) { const { obj, mtl } = w.aOBJ(s.mallas[n], n); await api('/api/exportar', { nombre: n, obj, mtl }); }
+  const r = await api('/api/blender', { nombres });
+  aviso(r.error || `Abriendo Blender con ${r.abiertos} modelo(s)… `);
+}
+$('abrirTodos').onclick = () => abrirEnBlender(Object.keys(sc()?.mallas || {}));
+// si Blender no está instalado, los botones de Blender se apagan y dicen por qué (las mallas siguen funcionando en código)
+let blender = { instalado: true };
+api('/api/blender').then(r => { blender = r; marcarBlender(); }).catch(() => {});
+function marcarBlender() {
+  if (blender.instalado) return;
+  for (const b of document.querySelectorAll('#abrirTodos, [data-a=b]')) { b.disabled = true; b.title = 'Blender no está instalado (o define PIXELADOR_BLENDER)'; }
+}
+new MutationObserver(marcarBlender).observe(document.body, { childList: true, subtree: true });
+setInterval(async () => {
+  const mod = await api('/api/modelos').catch(() => null); if (!mod) return;
+  const cambio = Object.keys(mod).filter(k => mod[k].mtime !== modelosMtime[k]), quitados = Object.keys(modelosMtime).filter(k => !mod[k]);
+  if (cambio.length || quitados.length) { if (cambio.length) aviso('Llegó de Blender: ' + cambio.join(', ')); modelosMtime = Object.fromEntries(Object.entries(mod).map(([k, v]) => [k, v.mtime])); recargar(true); }
+}, 2000);
+
+/* ---------- peso y tamaño ---------- */
+function mb(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + ' GB' : bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.round(bytes / 1e3) + ' KB'; }
+function pintarPeso() {
+  const a = tam(), e = escala(), ow = a.w * e, oh = a.h * e, n = cuadros();
+  // calibrado con los videos ya hechos: entre 0,05 y 0,17 bits por píxel de salida (más detalle = más peso)
+  const audio = 192e3 / 8 * cfg.dur, lo = ow * oh * n * .05 / 8 + audio, hi = ow * oh * n * .17 / 8 + audio;
+  const seg = msPorCuadro ? msPorCuadro * n / 1000 * 1.6 : 0;
+  $('peso').innerHTML = `<dt>Video MP4 (${ow}×${oh})</dt><dd class="grande">${mb(lo)} – ${mb(hi)}</dd>
+    <dt>Cuadros crudos del arte</dt><dd>${mb(a.w * a.h * 4 * n)}</dd>
+    <dt>Secuencia PNG del arte</dt><dd>≈ ${mb(a.w * a.h * n * .35)}</dd>
+    <dt>Tiempo de render aprox.</dt><dd>${seg ? (seg < 90 ? Math.round(seg) + ' s' : (seg / 60).toFixed(1) + ' min') : '—'}</dd>`;
+  $('salidaPx').textContent = `${a.w * e}×${a.h * e}`;
+  $('notaPix').innerHTML = `Arte de <b>${a.w}×${a.h}</b> → video de <b>${ow}×${oh}</b>. Cada píxel del arte = ${e}×${e} del video.` + (cfg.motor === 'original' ? ' El motor original tiene lienzo fijo.' : '');
+  $('notaMotor').textContent = (cfg.motor === 'original' && !comparar ? 'motor original: 360×280 fijo · ' : '') + 'núcleo ' + (vw()?.__nucleo || '…');
+}
+function pintarTodo() { $$('.num').forEach(el => el._pintar()); pintarOpciones(); pintarPeso();
+  for (const [donde, cual] of [['efxEntrada', 'entrada'], ['efxSalida', 'salida']]) $$(`#${donde} button`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tipo === cfg[cual].tipo)));
+  pintarPista(); pintarReloj(); }
+
+/* ---------- línea de tiempo ---------- */
+const pista = $('pista'), gp = pista.getContext('2d');
+function geo() { const r = pista.getBoundingClientRect(); return { w: r.width, h: r.height, x0: 14, x1: r.width - 14 }; }
+const aX = (s, G) => G.x0 + (s / cfg.dur) * (G.x1 - G.x0), deX = (x, G) => Math.min(cfg.dur, Math.max(0, (x - G.x0) / (G.x1 - G.x0) * cfg.dur));
+function pintarPista() {
+  const dpr = devicePixelRatio || 1, G = geo();
+  if (pista.width !== Math.round(G.w * dpr)) { pista.width = G.w * dpr; pista.height = G.h * dpr; }
+  gp.setTransform(dpr, 0, 0, dpr, 0, 0); gp.clearRect(0, 0, G.w, G.h);
+  const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+  // regla: segundos y fotogramas
+  gp.font = '10px JetBrains Mono, monospace'; gp.textBaseline = 'top';
+  const paso = cfg.dur > 40 ? 5 : cfg.dur > 12 ? 2 : 1;
+  for (let s = 0; s <= cfg.dur + 1e-6; s += paso) { const x = aX(s, G); gp.fillStyle = col('--linea'); gp.fillRect(Math.round(x), 18, 1, G.h - 18); gp.fillStyle = col('--tenue'); gp.fillText(s + 's', x + 3, 4); }
+  const pxCuadro = (G.x1 - G.x0) / cuadros();
+  if (pxCuadro > 4) for (let f = 0; f <= cuadros(); f++) { const x = G.x0 + f * pxCuadro; gp.fillStyle = '#ffffff14'; gp.fillRect(Math.round(x), 18, 1, 6); }
+  // pista de la escena
+  gp.fillStyle = col('--campo'); gp.fillRect(G.x0, 30, G.x1 - G.x0, 26);
+  gp.fillStyle = col('--tenue'); gp.fillText(proyecto, G.x0 + 8, 38);
+  // efectos: bloques al inicio y al final, con borde que se arrastra
+  const bloque = (cual, desde, hasta, etiqueta) => {
+    if (cfg[cual].tipo === 'ninguno' || !cfg[cual].dur) return;
+    const xa = aX(desde, G), xb = aX(hasta, G);
+    gp.fillStyle = '#8b7cf633'; gp.fillRect(xa, 60, xb - xa, 22); gp.fillStyle = col('--frio'); gp.fillRect(cual === 'entrada' ? xb - 2 : xa, 60, 3, 22);
+    gp.fillStyle = col('--texto'); gp.save(); gp.beginPath(); gp.rect(xa, 60, xb - xa, 22); gp.clip(); gp.fillText(etiqueta, xa + 6, 66); gp.restore();
+  };
+  bloque('entrada', 0, Math.min(cfg.entrada.dur, cfg.dur), '↘ ' + FX_TIPOS[cfg.entrada.tipo]);
+  bloque('salida', Math.max(0, cfg.dur - cfg.salida.dur), cfg.dur, FX_TIPOS[cfg.salida.tipo] + ' ↗');
+  // cabezal
+  const xh = aX(t, G); gp.fillStyle = col('--senal'); gp.fillRect(Math.round(xh) - 1, 14, 2, G.h - 14);
+  gp.beginPath(); gp.moveTo(xh - 6, 12); gp.lineTo(xh + 6, 12); gp.lineTo(xh, 20); gp.fill();
+}
+let tirando = null;
+pista.addEventListener('pointerdown', e => {
+  const G = geo(), r = pista.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  pista.setPointerCapture(e.pointerId);
+  const borde = (cual, s) => cfg[cual].tipo !== 'ninguno' && y >= 58 && Math.abs(x - aX(s, G)) < 7;
+  if (borde('entrada', cfg.entrada.dur)) tirando = 'entrada';
+  else if (borde('salida', cfg.dur - cfg.salida.dur)) tirando = 'salida';
+  else { tirando = 'tiempo'; parar(); t = deX(x, G); dibujarCuadro(); }
+});
+pista.addEventListener('pointermove', e => {
+  const G = geo(), r = pista.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (!tirando) {
+    const cerca = (cual, s) => cfg[cual].tipo !== 'ninguno' && y >= 58 && Math.abs(x - aX(s, G)) < 7;
+    pista.style.cursor = cerca('entrada', cfg.entrada.dur) || cerca('salida', cfg.dur - cfg.salida.dur) ? 'ew-resize' : 'col-resize'; return;
+  }
+  const s = deX(x, G), r2 = v => Math.round(v * 20) / 20;
+  if (tirando === 'tiempo') { t = s; dibujarCuadro(); }
+  if (tirando === 'entrada') { cfg.entrada.dur = r2(Math.max(.05, s)); t = Math.min(s, cfg.entrada.dur * .5); aplicar('entrada'); }
+  if (tirando === 'salida') { cfg.salida.dur = r2(Math.max(.05, cfg.dur - s)); t = cfg.dur - cfg.salida.dur * .5; aplicar('salida'); }
+});
+pista.addEventListener('pointerup', () => { tirando = null; });
+new ResizeObserver(pintarPista).observe(pista);
+function pintarReloj() { $('reloj').innerHTML = `${t.toFixed(2)} s <small>· f ${Math.round(t * cfg.fps)}/${cuadros()}</small>`; }
+
+/* ---------- reproducir ---------- */
+let ultimo = 0;
+function parar() { play = false; $('play').textContent = '▶'; }
+function alternar() { play = !play; $('play').textContent = play ? '❚❚' : '▶'; ultimo = performance.now(); if (play) requestAnimationFrame(bucle); }
+function bucle(now) { if (!play) return; t += (now - ultimo) / 1000; ultimo = now; if (t > cfg.dur) t = 0; dibujarCuadro(); requestAnimationFrame(bucle); }
+$('play').onclick = alternar;
+$('inicio').onclick = () => { parar(); t = 0; dibujarCuadro(); };
+$('fin').onclick = () => { parar(); t = cfg.dur; dibujarCuadro(); };
+addEventListener('keydown', e => {
+  if (e.target.matches('input')) return;
+  if (e.code === 'Space') { e.preventDefault(); alternar(); }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { parar(); t = Math.min(cfg.dur, Math.max(0, t + (e.key === 'ArrowRight' ? 1 : -1) / cfg.fps * (e.shiftKey ? 10 : 1))); dibujarCuadro(); }
+  if (e.key === 'Home') { parar(); t = 0; dibujarCuadro(); }
+  if (e.key === 'End') { parar(); t = cfg.dur; dibujarCuadro(); }
+  if (e.key === 'f' || e.key === 'F') ajustar();
+  if (e.key === '1') $('z1').click();
+  if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); guardar(); }
+});
+
+/* ---------- guardar, PNG y exportar ---------- */
+async function guardar() { await api('/api/ajustes/' + proyecto, cfg); aviso('Guardado'); }
+$('guardar').onclick = guardar;
+$('png').onclick = () => {
+  const c = vw().document.getElementById('c'), e = escala(), big = document.createElement('canvas'); big.width = c.width * e; big.height = c.height * e;
+  const x = big.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(c, 0, 0, big.width, big.height);
+  const a = document.createElement('a'); a.href = big.toDataURL('image/png'); a.download = `${proyecto}_${t.toFixed(2)}s.png`; a.click();
+};
+$('exportar').onclick = async () => {
+  await api('/api/ajustes/' + proyecto, cfg);
+  const oh = tam().h * escala();
+  const r = await api('/api/render/' + proyecto, { rotulos: true });
+  if (r.error) return aviso(r.error);
+  $('exportar').disabled = true; const t0 = Date.now();
+  const mirar = setInterval(async () => {
+    const e = await api('/api/render');
+    const ult = (e.log.match(/cuadro (\d+)\/(\d+)/g) || []).pop();
+    $('estadoRender').innerHTML = e.estado === 'renderizando' ? `renderizando ${ult ? ult.replace('cuadro ', '') : ''} · ${Math.round((Date.now() - t0) / 1000)} s`
+      : e.estado === 'listo' ? `listo · <a href="${e.video}" target="_blank">abrir video</a>` : 'falló: ' + e.log.trim().split('\n').pop();
+    if (e.estado !== 'renderizando') { clearInterval(mirar); $('exportar').disabled = false; aviso(e.estado === 'listo' ? 'Video listo' : 'El render falló'); }
+  }, 1200);
+};
+
+listarProyectos().then(() => { if (!proyectos.some(p => p.nombre === proyecto) && proyectos[0]) proyecto = proyectos[0].nombre; abrirProyecto(proyecto); });
+</script>
+<script src="tablero-ui.js"></script>
+<script src="rotulos-ui.js"></script>
+<script src="sonido-ui.js"></script>
+</body>
+</html>

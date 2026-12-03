@@ -1,0 +1,18 @@
+{
+  "titulo": "Tejo",
+  "subtitulo": "Bogotá, 2.600 m · el deporte nacional",
+  "musica": "ninguna",
+  "escalaSalida": 4,
+  "rotulos": {
+    "cierre": "esto no está dibujado: es código",
+    "color": "oscuro",
+    "escala": 1,
+    "plantilla": "arriba",
+    "gancho": "En Colombia el deporte nacional se juega con pólvora",
+    "dato": "Tejo · Bogotá, 2.600 m",
+    "final": {
+      "texto": "juega en el link de la bio",
+      "dur": 2.5
+    }
+  }
+}

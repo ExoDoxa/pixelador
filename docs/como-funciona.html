@@ -1,0 +1,239 @@
+<title>Cómo piensa Pixel Plays</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: una sola columna de lectura (~68ch) sobre "papel" blanco, como la isla del motor; las figuras salen del margen hacia una cuadrícula de 2 columnas cuando hay espacio */
+:root{
+  --paper:#ffffff; --ink:#1c1b19; --muted:#6f6a61; --line:#e6e2da;
+  --signal:#ffd60a; --cool:#2e2654; --warm:#ffe8b4; --panel:#f6f4ef; --code:#efece5;
+  --f-display:"Silkscreen", ui-monospace, monospace;
+  --f-body:"IBM Plex Sans", system-ui, sans-serif;
+  --f-mono:"IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#16151a; --ink:#ece8df; --muted:#a29c91; --line:#2d2b33; --signal:#ffd60a; --cool:#b9aef0; --warm:#4a3f22; --panel:#1f1d25; --code:#24222b; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --paper:#16151a; --ink:#ece8df; --muted:#a29c91; --line:#2d2b33; --signal:#ffd60a; --cool:#b9aef0; --warm:#4a3f22; --panel:#1f1d25; --code:#24222b; color-scheme:dark }
+body{ background:var(--paper); color:var(--ink); font:16px/1.6 var(--f-body); }
+.wrap{ max-width:760px; margin:0 auto; padding-block:48px 96px; padding-left:max(16px, env(safe-area-inset-left,0px)); padding-right:max(16px, env(safe-area-inset-right,0px)); }
+h1,h2{ font-family:var(--f-display); font-weight:400; text-wrap:balance; line-height:1.15; }
+h1{ font-size:clamp(28px,6vw,44px); margin:0 0 12px; }
+h2{ font-size:20px; margin:56px 0 12px; display:flex; gap:12px; align-items:baseline; }
+h2 .n{ background:var(--signal); color:#1c1b19; padding:0 6px; font-size:14px; }
+h3{ font-size:16px; margin:24px 0 6px; font-weight:600; }
+p,li{ max-width:68ch; }
+.lede{ font-size:18px; color:var(--muted); }
+code,pre{ font-family:var(--f-mono); font-size:13.5px; }
+code{ background:var(--code); padding:1px 5px; }
+pre{ background:var(--code); padding:14px 16px; overflow-x:auto; line-height:1.5; margin:12px 0; }
+.label{ font-family:var(--f-display); font-size:11px; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+.flow{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:16px 0; }
+.flow div{ border:2px solid var(--ink); padding:10px 12px; min-width:0; font-size:14px; line-height:1.4; }
+.flow div b{ display:block; font-family:var(--f-display); font-weight:400; font-size:12px; margin-bottom:4px; }
+.flow .once{ background:var(--panel); }
+.flow .each{ background:var(--warm); }
+.legend{ display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+.sw{ display:inline-block; width:12px; height:12px; border:2px solid var(--ink); vertical-align:-2px; margin-right:6px; }
+table{ border-collapse:collapse; width:100%; font-size:14px; }
+.tbl{ overflow-x:auto; margin:12px 0; }
+th,td{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th{ font-family:var(--f-display); font-weight:400; font-size:11px; letter-spacing:.05em; color:var(--muted); }
+td code{ white-space:nowrap; }
+.demo{ display:grid; grid-template-columns:auto 1fr; gap:20px; align-items:start; background:var(--panel); padding:16px; margin:16px 0; }
+@media (max-width:560px){ .demo{ grid-template-columns:1fr; } }
+canvas{ image-rendering:pixelated; display:block; max-width:100%; background:#fff; }
+.ctl{ display:grid; gap:8px; font-size:14px; min-width:0; }
+.ctl label{ display:flex; gap:8px; align-items:center; cursor:pointer; }
+.ctl input[type=range]{ width:100%; }
+input:focus-visible{ outline:2px solid var(--signal); outline-offset:2px; }
+.ramp{ display:flex; margin:10px 0 4px; }
+.ramp span{ flex:1; height:28px; }
+.limits li{ margin-bottom:6px; }
+.note{ border-left:4px solid var(--signal); padding:8px 14px; background:var(--panel); margin:16px 0; }
+.disk{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; }
+.disk div{ border:2px solid var(--ink); padding:12px; min-width:0; }
+.disk b{ font-family:var(--f-display); font-weight:400; }
+.bar{ height:10px; border:2px solid var(--ink); margin-top:8px; background:var(--paper); }
+.bar i{ display:block; height:100%; background:var(--ink); }
+</style>
+
+<div class="wrap">
+<div class="label">Pixel Plays · Amir Mushich · MIT · leído línea por línea</div>
+<h1>Cómo piensa Pixel Plays</h1>
+<p class="lede">No hay dibujos, ni sprites, ni modelos 3D, ni imágenes. Cada cuadro se calcula píxel por píxel en un lienzo diminuto, con unas 360 líneas de JavaScript. Aquí está todo lo que hace, en el orden en que lo hace.</p>
+
+<h2><span class="n">1</span>La idea en una frase</h2>
+<p>El motor imagina un mundo 3D muy simple hecho <b>solo de esferas y cajas</b>, lo mira desde una cámara fija inclinada, y para cada píxel de un lienzo de <code>360×280</code> (nosotros usamos <code>360×640</code> vertical) decide qué color va. Al final ese lienzo pequeño se agranda ×3 sin suavizar, y por eso los píxeles se ven gordos y nítidos.</p>
+<p>Todo vive en <code>engine.js</code>. Cada juego (o nuestro <code>carnaval.js</code>) solo dice <i>qué</i> hay en la escena; el motor dice <i>cómo</i> se ve.</p>
+
+<h2><span class="n">2</span>El mundo y sus medidas</h2>
+<p>Un punto del mundo tiene tres números: <code>x</code> y <code>y</code> sobre el suelo, <code>z</code> hacia arriba. La unidad es libre; en la práctica 1 unidad ≈ medio metro, porque una persona mide unas 2,2 unidades.</p>
+<p><code>S</code> dice cuántos píxeles ocupa una unidad. En el original <code>S = 10</code>; en el carnaval subimos a <code>S = 15</code> para que la gente se vea más grande. Esa es la palanca más importante del detalle: con <code>S = 15</code> una cabeza de radio 0,24 mide unos 7 píxeles de ancho. Ningún detalle más pequeño que un píxel puede existir.</p>
+
+<h2><span class="n">3</span>La cámara: de 3D a un píxel</h2>
+<p>La función <code>project(x, y, z)</code> es la cámara entera. Hace dos cosas: gira el mundo 45° (por eso las calles se ven en diagonal) y lo inclina 30° hacia abajo.</p>
+<pre>u  = (x − y) / √2              // posición izquierda-derecha tras girar 45°
+v  = (x + y) / √2              // posición fondo-frente tras girar 45°
+sx = OX + u · S                // columna del píxel
+sy = OY + (v · sen30° − z · cos30°) · S   // fila: lo de adelante baja, lo alto sube
+d  = v · cos30° + z · sen30°   // profundidad: cuanto mayor, más cerca de la cámara</pre>
+<p>Es una cámara <b>ortográfica</b>: lo lejano no se ve más pequeño. Eso da el aire de maqueta o diorama. <code>unproject</code> hace el camino inverso (de un píxel al suelo) y sirve para el mouse y para pintar el suelo.</p>
+
+<h2><span class="n">4</span>Las únicas piezas que existen</h2>
+<div class="tbl"><table>
+<tr><th>Pieza</th><th>Qué hace de verdad</th><th>Se usa para</th></tr>
+<tr><td><code>sphere</code></td><td>Una esfera en pantalla es un disco. Para cada píxel del disco calcula cuánto "sale" hacia la cámara (<code>nz = √(1−dx²−dy²)</code>), con eso su profundidad y cuánta luz recibe.</td><td>Cabezas, bolas, hojas, talco, todo lo redondo.</td></tr>
+<tr><td><code>capsule</code></td><td>Una fila de esferas entre dos puntos, cada vez más finas o gruesas. Pone tantas que se pegan y parecen un tubo.</td><td>Brazos, piernas, troncos, ramas.</td></tr>
+<tr><td><code>box</code></td><td>Una caja alineada a los ejes. Recorre sus 3 caras visibles con puntos cada 0,045 unidades y pinta cada punto. La de arriba es la más clara, la del frente media y la del lado la más oscura.</td><td>Suelo elevado, muros, vallas, bases de carroza.</td></tr>
+<tr><td><code>plot</code></td><td>Un solo píxel en una posición 3D.</td><td>Chispas, papelitos.</td></tr>
+<tr><td><code>figure</code></td><td>Un esqueleto: 4 cápsulas de piernas, 1 de torso, 4 de brazos, esferas de cabeza y pelo. La <code>pose</code> (agacharse, inclinarse, brazos) mueve los puntos.</td><td>Todas las personas.</td></tr>
+<tr><td><code>growTree</code></td><td>Tronco y 2 ramas con cápsulas "rugosas", y unas 420 esferitas de hoja en 6 nubes.</td><td>Árboles.</td></tr>
+</table></div>
+<p>No hay triángulos, ni texturas, ni imágenes. Por eso todo termina siendo bolitas y cajas: es exactamente el límite que viste.</p>
+
+<h2><span class="n">5</span>El búfer de profundidad: quién tapa a quién</h2>
+<p>Además de los colores (<code>pix</code>), el motor guarda para cada píxel <b>qué tan cerca</b> está lo que ya se pintó ahí (<code>zb</code>). Cada pieza nueva solo pinta un píxel si está más cerca que lo que había. Así el orden en que se dibuja no importa: la cabeza tapa el torso y la carroza tapa la valla.</p>
+<p>Guarda otras capas del mismo tamaño: <code>ground</code> (¿este píxel es suelo?), <code>groundZ</code> (profundidad del suelo), <code>kinds</code> (pasto, tierra, cancha) y <code>shadowMask</code> (sombras pendientes).</p>
+
+<h2><span class="n">6</span>El color: 5 tonos, nunca más</h2>
+<p><code>rampOf(color)</code> toma un color base y fabrica 5 tonos. Los oscuros no se vuelven grises sino que se corren hacia <span style="color:var(--cool)">violeta</span> (<code>COOL</code>), y los claros hacia <b>amarillo cálido</b> (<code>WARM</code>). Así es como se pinta a mano en pixel art.</p>
+<div class="ramp" id="rampDemo" aria-label="Rampa de 5 tonos de un rojo"></div>
+<div class="legend"><span>0 · sombra violeta</span><span>1</span><span>2</span><span>3 · color base</span><span>4 · luz cálida</span></div>
+<p>La luz es fija y viene de arriba a la izquierda: <code>l = −0,55·dx − 0,6·dy + 0,58·nz</code>. Ese número (de 0 a 1) elige uno de los 5 tonos. Entre tono y tono, una matriz <b>Bayer de 4×4</b> mueve un poco el umbral según la posición del píxel, y por eso aparece el tramado de puntitos en lugar de un salto brusco.</p>
+<p>Hay cuatro modos. Normal: con tramado. <code>'solid'</code>: sin tramado, para las personas, y por eso se ven nítidas contra el suelo texturizado. <code>'rough'</code>: con ruido, para corteza y hojas. <code>'gloss'</code>: brillo blanco donde la luz es máxima.</p>
+
+<h3>Pruébalo: una esfera, capa por capa</h3>
+<div class="demo">
+  <canvas id="demo" width="120" height="90" style="width:360px;height:270px" aria-label="Demostración del motor: una esfera sobre el suelo"></canvas>
+  <div class="ctl">
+    <label><input type="checkbox" id="oRamp" checked> Rampa de 5 tonos (si no, sombreado suave)</label>
+    <label><input type="checkbox" id="oDither" checked> Tramado Bayer</label>
+    <label><input type="checkbox" id="oShadow" checked> Sombra larga a la derecha</label>
+    <label><input type="checkbox" id="oEdge" checked> Bordes por profundidad</label>
+    <label for="oS">Zoom S = <b id="oSv">14</b> px por unidad</label>
+    <input type="range" id="oS" min="5" max="26" value="14">
+    <p style="margin:0;color:var(--muted);font-size:13px">Es el mismo cálculo del motor, recortado a lo mínimo. Baja S a 6 y verás por qué el detalle chico desaparece.</p>
+  </div>
+</div>
+
+<h2><span class="n">7</span>Sombras y contacto</h2>
+<p><code>castShadow</code> toma cada esfera y la "aplasta" contra el suelo, corrida a la derecha en proporción a su altura (<code>x + 1,3·z</code>). Por eso las sombras son largas y caen siempre a la derecha, como de tarde. Las marca en <code>shadowMask</code>, y luego <code>applyShadows</code> oscurece hacia violeta solo los píxeles que son suelo y siguen visibles.</p>
+<p><code>bakeOcclusion</code> mira 16 vecinos de cada píxel del suelo: si hay objetos cerca, lo oscurece un poco. Es la sombrita de contacto que hace que las cosas "pesen" en vez de flotar.</p>
+
+<h2><span class="n">8</span>Bordes sin dibujar bordes</h2>
+<p><code>shadeEdges</code> no dibuja contornos: los deduce comparando la profundidad de cada píxel con la de sus 4 vecinos.</p>
+<ul>
+<li>Si un objeto toca el suelo, oscurece su propio borde: silueta nítida sin aura alrededor.</li>
+<li>Si hay un salto de profundidad arriba o a la izquierda, pone un borde cálido de luz.</li>
+<li>Si el salto está abajo o a la derecha, lo oscurece.</li>
+</ul>
+
+<h2><span class="n">9</span>Viento a 8 cuadros por segundo</h2>
+<p>Lo único que se mueve "solo" son el pasto y las hojas. El pasto son mechones de 1 a 3 píxeles que se inclinan con dos ondas seno. Las hojas se dibujan una vez, se guardan como lista de píxeles (<code>capture</code>) y luego solo se desplazan píxeles enteros. Va a 8 fps a propósito, para que parezca animado a mano y no simulado.</p>
+
+<h2><span class="n">10</span>El ciclo completo</h2>
+<div class="flow">
+  <div class="once"><b>bake · 1 vez</b>Pinta el suelo píxel por píxel y lo recorta en una isla con borde de ruido.</div>
+  <div class="once"><b>bake · 1 vez</b>Árboles, vallas, muros: todo lo que no se mueve.</div>
+  <div class="once"><b>bake · 1 vez</b>Sombras fijas y oclusión. Guarda la foto en <code>bakedPix</code> y <code>bakedZ</code>.</div>
+  <div class="each"><b>cada cuadro</b>Copia esa foto guardada. Es casi gratis.</div>
+  <div class="each"><b>cada cuadro</b><code>update</code>: física y reglas. <code>draw</code>: personas, carrozas, talco.</div>
+  <div class="each"><b>cada cuadro</b>Hojas, pasto, sombras móviles, bordes, flechas. Sale a pantalla.</div>
+</div>
+<div class="legend"><span><i class="sw" style="background:var(--panel)"></i>una sola vez al cargar</span><span><i class="sw" style="background:var(--warm)"></i>30 veces por segundo</span></div>
+<p>El truco de rendimiento es ese: lo caro (suelo, árboles) se hace una vez y cada cuadro solo redibuja lo que se mueve.</p>
+
+<h2><span class="n">11</span>Los archivos y lo que agregamos</h2>
+<div class="tbl"><table>
+<tr><th>Archivo</th><th>Rol</th></tr>
+<tr><td><code>engine.js</code></td><td>Motor compartido: cámara, profundidad, rampas, sombras, bordes, figuras, árboles, viento. Todo son variables globales.</td></tr>
+<tr><td><code>shell.js</code></td><td>Del original: menú de juegos, reglas, créditos, música. No lo usamos.</td></tr>
+<tr><td><code>balote/index.html</code>…</td><td>Cada juego define <code>groundColor</code>, <code>bake</code>, <code>update</code> y <code>draw</code>.</td></tr>
+<tr><td><code>carnaval.js</code>, <code>tejo.html</code></td><td>Nuestras escenas. Mismo esquema, con línea de tiempo en vez de controles.</td></tr>
+<tr><td><code>render.mjs</code></td><td>Nuestro. Corre la escena en Node sin navegador y manda cada cuadro crudo a ffmpeg. Unos 0,4 s por cuadro a 360×640.</td></tr>
+<tr><td><code>finalizar.py</code></td><td>Nuestro. Sintetiza la música y los efectos a partir de los eventos de la escena, pone títulos y mezcla.</td></tr>
+</table></div>
+<p>Al motor le cambiamos cuatro cosas: el tamaño del lienzo configurable, <code>fadeCut</code> (desvanecido tramado para que las carrozas entren y salgan), <code>bulk</code> (torso más ancho para las ruanas) y el sombrero.</p>
+
+<h2><span class="n">12</span>Por qué se ve tan bien, y dónde se queda corto</h2>
+<p>Se ve bien porque impone reglas duras: pocos tonos, una sola luz, cámara fija, sombras largas, personas sin tramado. Esas mismas reglas son sus límites:</p>
+<ul class="limits">
+<li><b>Solo esferas y cajas.</b> No puede hacer un colmillo puntudo, una letra "2026", un ala plana ni una silla Rimax sin juntar muchas bolitas.</li>
+<li><b>Sin imágenes ni texturas.</b> No puede tomar el color de una foto real: cada color está escrito a mano en el código.</li>
+<li><b>Sin modelos.</b> No lee <code>.obj</code> ni <code>.glb</code>, así que nada de Blender ni de IA 3D puede entrar hoy.</li>
+<li><b>Todo se arma a mano en código.</b> Cada carroza son cientos de líneas de números: lento de hacer y difícil de corregir.</li>
+<li><b>Un solo hilo de CPU.</b> 30 s de video ≈ 6 minutos de render. Con escenas más ricas sube rápido.</li>
+<li><b><code>box</code> pinta muestreando puntos.</b> A escalas grandes deja huecos y se vuelve lento.</li>
+</ul>
+
+<div class="note"><b>Las puertas para mejorarlo</b> (para que propongas sobre esto). Un rasterizador de triángulos con el mismo búfer de profundidad son unas 80 líneas: abriría la puerta a modelos de Blender o de IA. Si cuantizamos los colores de una foto a las rampas de 5 tonos, sirven como texturas sin perder el estilo. Un editor podría juntar videos, cuadros y fotos por carroza. Y el render se puede repartir en varios hilos o en la GPU.</div>
+
+<h2><span class="n">13</span>Con qué máquina contamos</h2>
+<div class="disk">
+  <div><b>D: disco externo</b><br>NTFS · 465 GB · 349 GB libres<div class="bar"><i style="width:25%"></i></div><p style="font-size:13px;margin:8px 0 0">Sirve para archivos grandes (modelos, cachés de cuadros, entornos de IA). Tiene carpetas de un Windows viejo y <code>Respaldo_ASUS</code>; trabajaríamos en una carpeta nueva aparte.</p></div>
+  <div><b>E: la USB</b><br>FAT32 · 117 GB · 87 GB libres<div class="bar"><i style="width:26%"></i></div><p style="font-size:13px;margin:8px 0 0">Lenta y en FAT32: ningún archivo puede pasar de 4 GB, y algunos modelos de IA pesan más.</p></div>
+  <div><b>GPU</b><br>RTX 4060 Laptop · 8 GB<p style="font-size:13px;margin:8px 0 0">Alcanza para IA de imagen a 3D chica. El PyTorch instalado hoy es solo CPU.</p></div>
+</div>
+</div>
+
+<script>
+(() => {
+  const COOL=[46,38,84], WARM=[255,232,180];
+  const lerp=(a,b,t)=>a+(b-a)*t, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const ramp = c => { const m=(k,t,f)=>[lerp(c[0]*k,t[0],f),lerp(c[1]*k,t[1],f),lerp(c[2]*k,t[2],f)].map(v=>Math.min(255,v|0));
+    return [m(.4,COOL,.34),m(.62,COOL,.18),m(.84,COOL,.05),m(1,WARM,0),m(1.1,WARM,.22)]; };
+  const RED=[214,64,58], GROUND=[198,184,150];
+  const rd=document.getElementById('rampDemo');
+  ramp(RED).forEach(c=>{ const s=document.createElement('span'); s.style.background=`rgb(${c})`; rd.appendChild(s); });
+
+  const W=120,H=90, cv=document.getElementById('demo'), cx=cv.getContext('2d'), img=cx.createImageData(W,H), d8=img.data;
+  const zb=new Float32Array(W*H), gnd=new Uint8Array(W*H);
+  const SIN=.5, COS=Math.sqrt(3)/2, R2=Math.SQRT2, OX=W/2, OY=H/2+6;
+  const BAY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>(v+.5)/16), bay=(x,y)=>BAY[(y&3)*4+(x&3)];
+  const hash=(x,y)=>{const s=Math.sin(x*127.1+y*311.7)*43758.5453;return s-Math.floor(s);};
+  const $=id=>document.getElementById(id);
+  const put=(i,c)=>{d8[i*4]=c[0];d8[i*4+1]=c[1];d8[i*4+2]=c[2];d8[i*4+3]=255;};
+  const get=i=>[d8[i*4],d8[i*4+1],d8[i*4+2]];
+  function draw(){
+    const S=+$('oS').value; $('oSv').textContent=S;
+    const oR=$('oRamp').checked, oD=$('oDither').checked, oSh=$('oShadow').checked, oE=$('oEdge').checked;
+    const gR=ramp(GROUND), sR=ramp(RED);
+    for(let i=0;i<W*H;i++){ put(i,[255,255,255]); zb[i]=-1e9; gnd[i]=0; }
+    for(let iy=0;iy<H;iy++) for(let ix=0;ix<W;ix++){
+      const u=(ix+.5-OX)/S, v=(iy+.5-OY)/(S*SIN), x=(u+v)/R2, y=(v-u)/R2;
+      if(Math.max(Math.abs(x),Math.abs(y))>2.6) continue;
+      const i=iy*W+ix; gnd[i]=1; zb[i]=((x+y)/R2)*COS;
+      const k = oD ? 3 + ((hash(ix,iy)*.5 + bay(ix,iy)) > 1.05 ? -1 : 0) : 3;
+      put(i, oR ? gR[k] : GROUND);
+    }
+    const sx0=0,sy0=0,r=1.05,z0=r;
+    if(oSh){ // sombra: esfera aplastada al suelo y corrida a la derecha según su altura
+      const px=sx0+1.3*z0, py=sy0-.12*z0, u=(px-py)/R2, v=(px+py)/R2;
+      const cxp=OX+u*S, cyp=OY+v*SIN*S, rx=r*S*1.05, ry=rx*SIN+1;
+      for(let iy=0;iy<H;iy++) for(let ix=0;ix<W;ix++){
+        const dx=(ix+.5-cxp)/rx, dy=(iy+.5-cyp)/ry, i=iy*W+ix;
+        if(!gnd[i] || dx*dx+dy*dy+(oD?(bay(ix,iy)-.5)*.4:0)>1) continue;
+        const c=get(i); put(i,[c[0]*.54,c[1]*.52,c[2]*.72]);
+      }
+    }
+    { const u=(sx0-sy0)/R2, v=(sx0+sy0)/R2, cxp=OX+u*S, cyp=OY+(v*SIN-z0*COS)*S, dep=v*COS+z0*SIN, rp=r*S;
+      for(let iy=0;iy<H;iy++) for(let ix=0;ix<W;ix++){
+        const dx=(ix+.5-cxp)/rp, dy=(iy+.5-cyp)/rp, nn=dx*dx+dy*dy; if(nn>1) continue;
+        const nz=Math.sqrt(1-nn), d=dep+r*nz, i=iy*W+ix; if(d<=zb[i]) continue;
+        let l=clamp(-.55*dx-.6*dy+.58*nz,0,1); if(dy>.35) l=Math.max(l,.12+dy*.24);
+        zb[i]=d; gnd[i]=0;
+        if(!oR){ const f=.35+.75*l; put(i,[RED[0]*f,RED[1]*f,RED[2]*f].map(v=>Math.min(255,v))); continue; }
+        put(i, sR[clamp(Math.floor(l*4.4+.2+(oD?(bay(ix,iy)-.5)*.7:0)),0,4)]);
+      }
+    }
+    if(oE){ const tmp=new Uint8ClampedArray(d8);
+      for(let iy=1;iy<H-1;iy++) for(let ix=1;ix<W-1;ix++){ const i=iy*W+ix; if(gnd[i]||zb[i]<-1e8) continue;
+        if(gnd[i-W]||gnd[i+W]||gnd[i-1]||gnd[i+1]||zb[i-W]<-1e8||zb[i+W]<-1e8||zb[i-1]<-1e8||zb[i+1]<-1e8){
+          tmp[i*4]*=.68; tmp[i*4+1]*=.66; tmp[i*4+2]*=.76; } }
+      d8.set(tmp); }
+    cx.putImageData(img,0,0);
+  }
+  ['oRamp','oDither','oShadow','oEdge','oS'].forEach(id=>$(id).addEventListener('input',draw));
+  draw();
+})();
+</script>

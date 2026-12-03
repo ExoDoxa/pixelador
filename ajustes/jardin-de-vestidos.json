@@ -1,0 +1,24 @@
+{
+  "titulo": "Jardín de vestidos",
+  "subtitulo": "fantasía pastel · inspirada en Infinity Nikki",
+  "entrada": {
+    "tipo": "circulo-tramado",
+    "dur": 1.2
+  },
+  "salida": {
+    "tipo": "tramado",
+    "dur": 1.0
+  },
+  "rotulos": {
+    "cierre": "esto no está dibujado: es código",
+    "color": "oscuro",
+    "escala": 1,
+    "plantilla": "centrado",
+    "gancho": "Cambiarse de vestido girando",
+    "dato": "fantasía pastel · inspirada en Infinity Nikki",
+    "final": {
+      "texto": "",
+      "dur": 2.5
+    }
+  }
+}

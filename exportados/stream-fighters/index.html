@@ -1,0 +1,1294 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stream Fighters: round 1</title>
+<!-- Hecho en el Taller de píxeles. Motor: Pixel Plays de Amir Mushich (MIT), modificado. Todo es código: no hay imágenes. -->
+<style>
+  /* Como los juegos de Pixel Plays: el diorama sobre blanco y unas pocas letras grises alrededor */
+  :root { --tinta: #1c1b19; --gris: #8b877f; }
+  html, body { height: 100%; margin: 0; background: #fff; color: var(--tinta); font: 13px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow: hidden; user-select: none; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; cursor: crosshair; touch-action: none; }
+  canvas { display: block; image-rendering: pixelated; }
+  .hud { position: fixed; left: 16px; right: 16px; display: flex; justify-content: space-between; gap: 12px; pointer-events: none; color: var(--gris); }
+  #arriba { top: 14px; } #abajo { bottom: 14px; align-items: flex-end; }
+  b { color: var(--tinta); font-weight: 600; }
+  #mensaje { position: fixed; left: 0; right: 0; bottom: 44px; text-align: center; color: var(--tinta); pointer-events: none; }
+  #mensaje.fin { font-weight: 700; } #mensaje.fin.gana { color: #b8860b; }
+  button { pointer-events: auto; font: inherit; color: var(--gris); background: none; border: 0; padding: 10px; margin: -10px; cursor: pointer; }
+  button:hover { color: var(--tinta); }
+  #error { position: fixed; left: 16px; right: 16px; top: 40px; color: #b3261e; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<div id="stage"><canvas id="c"></canvas></div>
+<div class="hud" id="arriba"><div id="titulo"><b>Cargando…</b></div><div id="marcador"></div></div>
+<div id="mensaje"></div>
+<div class="hud" id="abajo"><div id="ayuda"></div><div><button id="tamano" type="button">tamaño: pantalla</button> &nbsp; esto no está dibujado: es código</div></div>
+<div id="error"></div>
+<script>window.__jugando = true; window.PP_SCENE = {"w":360,"h":280,"s":10,"originY":10,"shadowX":0.6,"shadowY":-0.1,"dither":0.7,"suave":1,"motor":"nuestro","modoColor":"color","fps":30,"dur":9,"entrada":null,"salida":null,"fondoEfecto":"blanco","paleta":{},"rotulos":true,"titulo":"JH de la Cruz vs La Piquiña","subtitulo":"Stream Fighters 5 · Westcol · round 1","musica":"ninguna","campanas":[0.4],"golpes":[5.2]}; window.PP_MODELOS = {};</script>
+<script>
+'use strict';
+// Shared pixel renderer for every game: orthographic camera, depth buffer, ramps, shadows, edges and wind.
+// A game sets window.PP_SCENE before loading this file, then draws through these globals.
+// Basado en Pixel Plays de Amir Mushich (MIT, ver LICENSE-pixel-plays.txt).
+// Cambios para Bogotá en píxeles: lienzo configurable (vertical), figuras con volumen (ruana),
+// sombrero, y desvanecido tramado (fadeCut) para humo.
+const SCENE = window.PP_SCENE || {};
+const W = SCENE.w || 360, H = SCENE.h || 280, S = SCENE.s || 10;
+let fadeCut = 0; // 0..1: fracción de píxeles que una esfera deja sin dibujar (humo que se va)
+const SIN = 0.5, COS = Math.sqrt(3) / 2, R2 = Math.SQRT2;
+const OX = W / 2, OY = H / 2 + (SCENE.originY || 0);
+const DITHER = SCENE.dither == null ? .7 : SCENE.dither; // fuerza del tramado Bayer (0 = bandas limpias)
+const SHADOW_X = SCENE.shadowX == null ? 1.3 : SCENE.shadowX, SHADOW_Y = SCENE.shadowY == null ? -.12 : SCENE.shadowY;
+const canvas = document.getElementById('c');
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
+const image = ctx.createImageData(W, H);
+// núcleo en Rust (motor-rust/, compilado a WebAssembly): si el anfitrión lo cargó en PP_WASM, los búferes de color,
+// profundidad y sombra viven en su memoria y los bucles por píxel corren allá. Si no, todo sigue en JavaScript.
+const WASM = window.PP_WASM || null;
+if (WASM) WASM.iniciar(W, H);
+const pix = WASM ? new Uint32Array(WASM.memory.buffer, WASM.ptr_pix(), W * H) : new Uint32Array(image.data.buffer);
+const zb = WASM ? new Float32Array(WASM.memory.buffer, WASM.ptr_zb(), W * H) : new Float32Array(W * H);
+const RAMPA_W = WASM ? new Uint32Array(WASM.memory.buffer, WASM.ptr_rampa(), 5) : null;
+if (WASM) { // antes de mostrar, el cuadro se copia de la memoria del núcleo a la imagen del lienzo
+  const poner = ctx.putImageData.bind(ctx), bytes = new Uint8Array(pix.buffer, pix.byteOffset, pix.byteLength);
+  ctx.putImageData = (img, x, y) => { if (img === image) image.data.set(bytes); poner(img, x, y); };
+}
+const bakedPix = new Uint32Array(W * H);
+const bakedZ = new Float32Array(W * H);
+const ground = new Uint8Array(W * H);
+const shadowMask = WASM ? new Uint8Array(WASM.memory.buffer, WASM.ptr_sombra(), W * H) : new Uint8Array(W * H);
+const groundZ = new Float32Array(W * H);
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
+const COOL = [46, 38, 84], WARM = [255, 232, 180];
+const SHOE = [226, 222, 212], BARK = [92, 74, 60];
+const GRASS = [[34, 62, 50], [52, 88, 52], [82, 118, 54], [124, 146, 62], [168, 172, 76]];
+const GRADIENT_Y = COS / (S * SIN), EDGE = .28;
+
+const rgb = (r, g, b) => (255 << 24 | Math.min(255, b | 0) << 16 | Math.min(255, g | 0) << 8 | Math.min(255, r | 0)) >>> 0;
+// hue-shifted ramp: shadows drift to violet, lights drift to warm yellow
+// caché por valor (no por arreglo): una escena puede escribir [r, g, b] nuevo en cada cuadro sin recalcular
+const ramps = new Map();
+function rampOf(c) {
+  const key = (c[0] | 0) << 16 | (c[1] | 0) << 8 | (c[2] | 0);
+  let ramp = ramps.get(key);
+  if (ramp) return ramp;
+  const mix = (m, tint, k) => rgb(lerp(c[0] * m, tint[0], k), lerp(c[1] * m, tint[1], k), lerp(c[2] * m, tint[2], k));
+  ramp = [mix(.4, COOL, .34), mix(.62, COOL, .18), mix(.84, COOL, .05), mix(1, WARM, 0), mix(1.1, WARM, .22)];
+  ramps.set(key, ramp);
+  return ramp;
+}
+const bayerAt = (ix, iy) => BAYER[(iy & 3) * 4 + (ix & 3)];
+function tint(i, r, g, b) {
+  const c = pix[i];
+  pix[i] = rgb((c & 255) * r, (c >> 8 & 255) * g, (c >> 16 & 255) * b);
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => t * t * (3 - 2 * t);
+function hash(x, y) {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function noise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = ease(x - ix), fy = ease(y - iy);
+  return lerp(lerp(hash(ix, iy), hash(ix + 1, iy), fx), lerp(hash(ix, iy + 1), hash(ix + 1, iy + 1), fx), fy);
+}
+function project(x, y, z) {
+  const u = (x - y) / R2, v = (x + y) / R2;
+  return { sx: OX + u * S, sy: OY + (v * SIN - z * COS) * S, d: v * COS + z * SIN };
+}
+function unproject(sx, sy) {
+  const u = (sx - OX) / S, v = (sy - OY) / (S * SIN);
+  return { x: (u + v) / R2, y: (v - u) / R2 };
+}
+
+let capture = null; // when set, sphere() records pixels instead of drawing them
+function sphere(x, y, z, r, c, mode) {
+  const ramp = rampOf(c);
+  const p = project(x, y, z), rp = Math.max(r * S, .75);
+  if (WASM && !capture) { // el mismo cálculo, en el núcleo de Rust
+    RAMPA_W.set(ramp);
+    WASM.esfera(p.sx, p.sy, p.d, rp, r, mode === 'solid' ? 1 : mode === 'rough' ? 3 : mode === 'gloss' ? 4 : 0, fadeCut, DITHER);
+    return;
+  }
+  const y0 = Math.max(0, Math.floor(p.sy - rp)), y1 = Math.min(H - 1, Math.ceil(p.sy + rp));
+  const x0 = Math.max(0, Math.floor(p.sx - rp)), x1 = Math.min(W - 1, Math.ceil(p.sx + rp));
+  for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
+    const dx = (ix + .5 - p.sx) / rp, dy = (iy + .5 - p.sy) / rp, nn = dx * dx + dy * dy;
+    if (nn > 1) continue;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) continue;
+    const nz = Math.sqrt(1 - nn), d = p.d + r * nz, i = iy * W + ix;
+    if (d <= zb[i]) continue;
+    let l = clamp(-.55 * dx - .6 * dy + .58 * nz, 0, 1);
+    if (mode === 'rough') l += (hash(ix, iy) - .5) * .55;
+    if (dy > .35) l = Math.max(l, .12 + dy * .24); // warm light bouncing off the ground
+    if (capture) {
+      capture.push(ix, iy, d, ramp[clamp(Math.floor(l * 4.4 + .2 + (bayerAt(ix, iy) - .5) * DITHER), 0, 4)]);
+      continue;
+    }
+    zb[i] = d;
+    if (mode === 'gloss' && l > .9) { pix[i] = rgb(255, 250, 232); continue; }
+    // figures get flat bands with no dither, so they read as sharp shapes against the textured ground
+    if (mode === 'solid') { pix[i] = ramp[clamp(Math.floor(l * 4.4 + .2), 1, 4)]; continue; }
+    pix[i] = ramp[clamp(Math.floor(l * 4.4 + .2 + (bayerAt(ix, iy) - .5) * DITHER), 0, 4)];
+  }
+}
+function capsule(a, b, r0, r1, colorOf, mode) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const n = Math.max(1, Math.ceil(len / (Math.min(r0, r1) * .45)));
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, z = lerp(a[2], b[2], t);
+    sphere(lerp(a[0], b[0], t), lerp(a[1], b[1], t), z, lerp(r0, r1, t), colorOf(z), mode);
+  }
+}
+function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
+  const ramp = rampOf(c);
+  const paint = (x, y, z, base, grain) => {
+    const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
+    const i = iy * W + ix;
+    if (p.d <= zb[i]) return;
+    zb[i] = p.d;
+    pix[i] = ramp[clamp(Math.floor(base + (grain - .5) * 1.3 + (bayerAt(ix, iy) - .5) * DITHER * .71), 0, 4)];
+  };
+  const step = .045, longX = x1 - x0 >= y1 - y0;
+  for (let a = x0; a <= x1; a += step) for (let b = y0; b <= y1; b += step) {
+    paint(a, b, z1, 3.4, longX ? noise(a * .8 + seed, b * 9) : noise(a * 9, b * .8 + seed));
+  }
+  for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, y1, b, 2.3, noise(a * .8 + seed, b * 9));
+  for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(x1, a, b, 1.2, noise(a * .8 + seed, b * 9));
+}
+function castShadow(x, y, z, r, strength = 1, dither = .4) {
+  const p = project(x + SHADOW_X * z, y + SHADOW_Y * z, 0);
+  const rx = r * S * 1.05, ry = rx * SIN + 1;
+  const y0 = Math.max(0, Math.floor(p.sy - ry)), y1 = Math.min(H - 1, Math.ceil(p.sy + ry));
+  const x0 = Math.max(0, Math.floor(p.sx - rx)), x1 = Math.min(W - 1, Math.ceil(p.sx + rx));
+  for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
+    const dx = (ix + .5 - p.sx) / rx, dy = (iy + .5 - p.sy) / ry;
+    if (dx * dx + dy * dy + (bayerAt(ix, iy) - .5) * dither > 1) continue;
+    const i = iy * W + ix;
+    if (shadowMask[i] < strength) shadowMask[i] = strength;
+  }
+}
+function applyShadows(refZ) {
+  for (let i = 0; i < pix.length; i++) {
+    const s = shadowMask[i];
+    if (!s) continue;
+    shadowMask[i] = 0;
+    if (!ground[i] || zb[i] !== refZ[i]) continue;
+    if (s === 1) tint(i, .54, .52, .72);
+    else tint(i, .36, .34, .56);
+  }
+}
+// pixel-art edges from the depth buffer. The ground is never touched, so nothing halos around a figure:
+// an object darkens its own silhouette against the ground, and gets a warm rim only over another object
+function shadeEdges() {
+  for (let iy = 1; iy < H - 1; iy++) for (let ix = 1; ix < W - 1; ix++) {
+    const i = iy * W + ix, d = zb[i];
+    if (d < -1e8 || d === groundZ[i]) continue;
+    const a = i - W, b = i + W, c = i - 1, e = i + 1;
+    if (zb[a] === groundZ[a] || zb[b] === groundZ[b] || zb[c] === groundZ[c] || zb[e] === groundZ[e]) {
+      tint(i, .68, .66, .76);
+    } else if (d - zb[a] - GRADIENT_Y > EDGE || d - zb[c] > EDGE) {
+      const p = pix[i];
+      pix[i] = rgb(lerp(p & 255, WARM[0], .3), lerp(p >> 8 & 255, WARM[1], .3), lerp(p >> 16 & 255, WARM[2], .22));
+    } else if (zb[e] - d > EDGE || zb[b] - GRADIENT_Y - d > EDGE) {
+      tint(i, .74, .72, .82);
+    }
+  }
+}
+
+const KIND_NONE = 0, KIND_GRASS = 3;
+const kinds = new Uint8Array(W * H);
+/* ---------- wind ---------- */
+const WIND_FPS = 8; // stepped on purpose: the sway should feel hand-animated, not simulated
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tufts = [], leaves = [];
+const staticShadow = new Uint8Array(W * H);
+const tuftLit = GRASS.map(c => rgb(...c)), tuftDark = GRASS.map(c => rgb(c[0] * .54, c[1] * .52, c[2] * .72));
+function growGrass() {
+  for (let iy = 3; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const i = iy * W + ix;
+    if (kinds[i] !== KIND_GRASS || hash(ix * 3, iy * 5) > .17) continue;
+    const height = 1 + (hash(ix, iy * 2) * 3 | 0);
+    tufts.push({
+      ix, iy, i, height, base: Math.round(noise(ix * .09, iy * .18) * 2.2),
+      phase: ix * .11 + iy * .19 + hash(ix, iy) * .9,
+      bloom: hash(ix * 7, iy) < .022 ? rgb(...(hash(ix, iy) > .5 ? [250, 246, 226] : [240, 200, 84])) : 0,
+    });
+  }
+}
+function drawTufts(t) {
+  for (const tuft of tufts) {
+    const gust = Math.sin(t * .8 + tuft.phase) + .5 * Math.sin(t * 2.1 + tuft.phase * 2.3);
+    const colors = staticShadow[tuft.i] ? tuftDark : tuftLit;
+    for (let k = 1; k <= tuft.height; k++) {
+      const jx = tuft.ix + Math.round(gust * .95 * k / 3), jy = tuft.iy - k;
+      if (jx < 0 || jx >= W) continue;
+      const j = jy * W + jx;
+      if ((kinds[j] !== KIND_GRASS && kinds[j] !== KIND_NONE) || zb[j] !== groundZ[j]) continue;
+      pix[j] = tuft.bloom && k === tuft.height ? tuft.bloom : colors[clamp(tuft.base + k + (gust > 1 ? 1 : 0), 1, 4)];
+    }
+  }
+}
+function drawLeaves(t) {
+  for (const leaf of leaves) {
+    const reach = clamp((leaf.z - 2.5) / 3, .3, 1);
+    const swayX = (Math.sin(t * .9 + leaf.x * .5 + leaf.z * .7) + .55 * Math.sin(t * 2.3 + leaf.k * 1.7)) * reach;
+    const dx = Math.round(swayX * .9), dy = Math.round(Math.sin(t * 1.3 + leaf.y + leaf.k) * reach * .45);
+    const px = leaf.pixels;
+    for (let n = 0; n < px.length; n += 4) {
+      const ix = px[n] + dx, iy = px[n + 1] + dy;
+      if (ix < 0 || iy < 0 || ix >= W || iy >= H) continue;
+      const i = iy * W + ix;
+      if (px[n + 2] <= zb[i]) continue;
+      zb[i] = px[n + 2];
+      pix[i] = px[n + 3];
+    }
+    if (leaf.k % 2 === 0) castShadow(leaf.x + swayX * .12, leaf.y, leaf.z, leaf.r);
+  }
+}
+function bakeOcclusion() {
+  const offsets = [];
+  for (const r of [2, 4]) for (let k = 0; k < 8; k++) {
+    offsets.push([Math.round(Math.cos(k * Math.PI / 4) * r), Math.round(Math.sin(k * Math.PI / 4) * r * .7)]);
+  }
+  for (let iy = 4; iy < H - 4; iy++) for (let ix = 4; ix < W - 4; ix++) {
+    const i = iy * W + ix;
+    if (!ground[i] || zb[i] !== groundZ[i]) continue;
+    let hits = 0;
+    for (const [ox, oy] of offsets) {
+      const j = (iy + oy) * W + ix + ox;
+      if (zb[j] !== groundZ[j]) hits++;
+    }
+    if (!hits) continue;
+    if (hits >= 8) tint(i, .56, .54, .72);
+    else if (hits / 8 > bayerAt(ix, iy)) tint(i, .74, .72, .84);
+  }
+}
+function plot(x, y, z, color) {
+  const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  const i = iy * W + ix;
+  if (p.d <= zb[i]) return;
+  zb[i] = p.d;
+  pix[i] = color;
+}
+// a gnarled trunk, then a dark core under silver-green leaf clusters that sway in drawLeaves
+const CROWN = [[.1, 0, 3.7, 1.6], [-1.4, -.7, 3.3, 1.2], [1.6, .7, 3.4, 1.25], [-.6, 1.1, 3.9, 1.1], [.9, -1.1, 4, 1.1], [.2, .1, 4.9, 1.05]];
+const LEAF_DEEP = [58, 84, 62], LEAF_MID = [100, 126, 78], LEAF_SILVER = [146, 162, 112];
+function growTree(x, y, scale = 1, count = 420, seed = 0) {
+  const bark = () => BARK;
+  capsule([x, y, 0], [x + .3 * scale, y + .1 * scale, 2.2 * scale], .36 * scale, .22 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x - .8 * scale, y - .4 * scale, 3.3 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x + 1.2 * scale, y + .4 * scale, 3.4 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  for (let n = 0; n < count; n++) {
+    const k = n + seed, [cx, cy, cz, spread] = CROWN[n % CROWN.length];
+    const a = hash(k, 7) * 6.283, tilt = hash(k, 8) * 2 - 1, d = Math.cbrt(hash(k, 9)) * spread, flat = Math.sqrt(1 - tilt * tilt);
+    const rx = cx + Math.cos(a) * flat * d, ry = cy + Math.sin(a) * flat * d, rz = cz + tilt * d * .8;
+    const tone = hash(k, 10) + (rz - 4.2) * .22 + (d / spread - .5) * .3;
+    const leaf = tone > .72 ? LEAF_SILVER : tone > .3 ? LEAF_MID : LEAF_DEEP;
+    capture = [];
+    sphere(x + rx * scale, y + ry * scale, rz * scale, (.2 + hash(k, 11) * .22) * scale, leaf, 'rough');
+    leaves.push({ x: x + rx * scale, y: y + ry * scale, z: rz * scale, k, r: .42 * scale, pixels: capture });
+    capture = null;
+  }
+}
+function figure(px, py, yaw, pose, palette, addBone) {
+  const fx = Math.cos(yaw), fy = Math.sin(yaw), sx = -fy, sy = fx, base = pose.z || 0, k = pose.scale || 1;
+  const P = (a, b, c) => [px + (fx * a + sx * b) * k, py + (fy * a + sy * b) * k, c * k + base];
+  const add = (a, b, r0, r1, f) => addBone(a, b, r0 * k, r1 * k, f);
+  const t = palette;
+  const shirt = z => (Math.floor(z * 3.2) % 2 ? t.shirt : t.stripe); // about 3px bands: thinner ones read as noise
+  const legs = () => t.legs, skin = () => t.skin;
+  const crouch = pose.crouch || 0, lean = pose.lean || 0;
+  const hipZ = 1.28 - crouch * .4;
+  const hipA = -crouch * .15;
+  const shA = hipA + Math.sin(lean) * .95, shZ = hipZ + Math.cos(lean) * .95;
+  const neck = P(shA, 0, shZ + .08), head = P(shA + Math.sin(lean) * .32, 0, shZ + .36);
+  const stance = pose.stance == null ? .2 : pose.stance;
+  const footB = P(-stance * 1.2, .2, .12), footF = P(stance * 2, -.2, .12);
+  const kneeB = P(-stance * .4 + crouch * .12, .22, .68 - crouch * .1);
+  const kneeF = P(stance * 1.2 + crouch * .34, -.22, .72 - crouch * .08);
+  const hipB = P(hipA, .15, hipZ), hipF = P(hipA, -.15, hipZ);
+  add(hipB, kneeB, .17, .13, legs); add(kneeB, footB, .13, .1, legs);
+  add(hipF, kneeF, .17, .13, legs); add(kneeF, footF, .13, .1, legs);
+  add(footB, P(-stance * 1.2 + .16, .2, .08), .1, .09, () => SHOE);
+  add(footF, P(stance * 2 + .16, -.2, .08), .1, .09, () => SHOE);
+  const bulk = pose.bulk || 1;
+  add(P(hipA, 0, hipZ), neck, .3 * bulk, .32 * bulk, shirt);
+  add(neck, head, .11, .12, skin);
+  sphere2(add, head, .24, t.skin);
+  sphere2(add, [head[0] - fx * .06, head[1] - fy * .06, head[2] + .08], .205, t.hair);
+  if (t.hat) { // sombrero de fieltro: copa y ala
+    const top = [head[0], head[1], head[2] + .2];
+    for (let k = 0; k < 14; k++) {
+      const a = k / 14 * Math.PI * 2;
+      const q = [top[0] + Math.cos(a) * .3, top[1] + Math.sin(a) * .3, top[2] - .02];
+      add(q, q, .09, .09, () => t.hat);
+    }
+    add([top[0], top[1], top[2]], [top[0], top[1], top[2] + .16], .19, .16, () => t.hat);
+  }
+  const shR = P(shA, .36, shZ - .03), shL = P(shA, -.36, shZ - .03);
+  const armR = pose.armR == null ? 0 : pose.armR, armL = pose.armL == null ? .08 : pose.armL;
+  const elbowR = P(shA + Math.sin(armR) * .46, .4, shZ - .03 - Math.cos(armR) * .46);
+  const handR = P(shA + Math.sin(armR + .18) * .95, .42, shZ - .03 - Math.cos(armR + .18) * .95);
+  const elbowL = P(shA + Math.sin(armL) * .46, -.42, shZ - .03 - Math.cos(armL) * .46);
+  const handL = P(shA + Math.sin(armL + .2) * .9, -.43, shZ - .03 - Math.cos(armL + .2) * .9);
+  add(shR, elbowR, .12, .1, shirt); add(elbowR, handR, .09, .08, skin);
+  add(shL, elbowL, .12, .1, shirt); add(elbowL, handL, .09, .08, skin);
+  return handR;
+}
+function sphere2(add, c, r, color) { add(c, c, r, r, () => color); }
+const dynamicAdd = (a, b, r0, r1, f) => { capsule(a, b, r0, r1, f, 'solid'); pendingShadows.push(a, r0, b, r1); };
+const pendingShadows = [];
+function flushShadows() {
+  for (let i = 0; i < pendingShadows.length; i += 4) {
+    const a = pendingShadows[i], ra = pendingShadows[i + 1], c = pendingShadows[i + 2];
+    const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]) / .25));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      castShadow(lerp(a[0], c[0], t), lerp(a[1], c[1], t), lerp(a[2], c[2], t), ra * .9, 1, 0);
+    }
+    if (a[2] < .25) castShadow(a[0], a[1], 0, .2, 2, 0); // contact under the feet
+  }
+}
+function drawDots(points, color) {
+  for (const [sx, sy] of points) {
+    const ix = sx | 0, iy = sy | 0;
+    if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = color;
+  }
+}
+const ARROW = [
+  '....ooooo....',
+  '....oXXXo....',
+  '....oXXXo....',
+  '....oXXXo....',
+  'oooooXXXooooo',
+  'oXXXXXXXXXXXo',
+  '.oXXXXXXXXXo.',
+  '..oXXXXXXXo..',
+  '...oXXXXXo...',
+  '....oXXXo....',
+  '.....oXo.....',
+  '......o......',
+];
+const INK = rgb(28, 27, 25), SIGNAL = rgb(255, 214, 10), PAPER = rgb(255, 255, 255);
+// signals get a white halo, so they separate from whatever busy detail sits behind them
+function haloDots(points) {
+  const halo = [];
+  for (const [x, y] of points) for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) halo.push([x + dx, y + dy]);
+  drawDots(halo, PAPER);
+}
+// a bobbing arrow whose tip points at (sx, sy)
+function drawArrow(sx, sy, time) {
+  const bob = STILL ? 0 : Math.floor(time * 3) % 2 * 2;
+  const left = Math.round(sx) - 6, top = Math.round(sy) - ARROW.length - bob;
+  const ink = [], fill = [];
+  ARROW.forEach((row, y) => [...row].forEach((cell, x) => {
+    if (cell === 'o') ink.push([left + x, top + y]);
+    if (cell === 'X') fill.push([left + x, top + y]);
+  }));
+  haloDots(ink);
+  drawDots(ink, INK);
+  drawDots(fill, SIGNAL);
+}
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  const fitScale = Math.min(innerWidth / W, (innerHeight - 40) / H);
+  const scale = Math.max(1, Math.floor(fitScale * dpr)) / dpr;
+  canvas.style.width = W * scale + 'px';
+  canvas.style.height = H * scale + 'px';
+}
+
+</script>
+<script>
+'use strict';
+// Mallas low-poly para el motor Pixel Plays: triángulos en el mismo búfer de profundidad,
+// con las mismas rampas de 5 tonos, tramado Bayer, sombras largas y bordes.
+// Se carga después de engine.js. Todo sigue siendo código: no hay imágenes ni modelos externos.
+
+// ejes de la cámara en el mundo: derecha en pantalla, abajo en pantalla, hacia la cámara
+const CAM_R = [1 / R2, -1 / R2, 0], CAM_D = [SIN / R2, SIN / R2, -COS], CAM_F = [COS / R2, COS / R2, SIN];
+const v3 = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+  lerp: (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)],
+};
+
+// la misma luz que sphere(): arriba a la izquierda, con rebote cálido desde el suelo
+function luzDe(n) {
+  let dx = v3.dot(n, CAM_R), dy = v3.dot(n, CAM_D), nz = v3.dot(n, CAM_F);
+  if (nz < 0) { dx = -dx; dy = -dy; nz = -nz; } // dos caras: una malla hecha a mano no necesita orden perfecto
+  let l = clamp(-.55 * dx - .6 * dy + .58 * nz, 0, 1);
+  if (dy > .35) l = Math.max(l, .12 + dy * .24);
+  return l;
+}
+
+// sombreado: 1 = suave (la luz cambia píxel a píxel, como en las esferas del motor); 0 = facetas low-poly
+const SUAVE = SCENE.suave == null ? 1 : SCENE.suave;
+// núcleo en Rust: solo con nuestro motor (el original no lo conoce y queda tal cual)
+const NUCLEO = typeof WASM !== 'undefined' && WASM ? WASM : null;
+const MODO_TONO = { solid: 1, flat: 2 }; // 0 = con tramado
+
+// dibuja un triángulo ya proyectado. La luz llega calculada en cada vértice (l0, l1, l2) y se interpola;
+// el recorrido avanza las coordenadas baricéntricas sumando, sin crear objetos por píxel.
+function rasterTri(p0, p1, p2, ramp, modo, l0, l1, l2, bias = 0) {
+  const area = (p1.sx - p0.sx) * (p2.sy - p0.sy) - (p1.sy - p0.sy) * (p2.sx - p0.sx);
+  if (area > -1e-6 && area < 1e-6) return;
+  const inv = 1 / area;
+  const x0 = Math.max(0, Math.floor(Math.min(p0.sx, p1.sx, p2.sx))), x1 = Math.min(W - 1, Math.ceil(Math.max(p0.sx, p1.sx, p2.sx)));
+  const y0 = Math.max(0, Math.floor(Math.min(p0.sy, p1.sy, p2.sy))), y1 = Math.min(H - 1, Math.ceil(Math.max(p0.sy, p1.sy, p2.sy)));
+  // w0 y w1 son lineales en x e y: se calculan en la esquina y se avanza sumando
+  const a0 = -(p2.sy - p1.sy) * inv, b0 = (p2.sx - p1.sx) * inv, a1 = -(p0.sy - p2.sy) * inv, b1 = (p0.sx - p2.sx) * inv;
+  const px0 = x0 + .5, py0 = y0 + .5;
+  let f0 = ((p1.sx - px0) * (p2.sy - py0) - (p1.sy - py0) * (p2.sx - px0)) * inv;
+  let f1 = ((p2.sx - px0) * (p0.sy - py0) - (p2.sy - py0) * (p0.sx - px0)) * inv;
+  const d0 = p0.d, d1 = p1.d, d2 = p2.d, plano = l0 === l1 && l1 === l2;
+  let pinto = false;
+  for (let iy = y0; iy <= y1; iy++, f0 += b0, f1 += b1) {
+    let w0 = f0, w1 = f1, i = iy * W + x0;
+    for (let ix = x0; ix <= x1; ix++, w0 += a0, w1 += a1, i++) {
+      const w2 = 1 - w0 - w1;
+      if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
+      pinto = true;
+      const by = BAYER[(iy & 3) * 4 + (ix & 3)];
+      if (fadeCut && by < fadeCut) continue;
+      const d = w0 * d0 + w1 * d1 + w2 * d2 + bias;
+      if (d <= zb[i]) continue;
+      zb[i] = d;
+      const l = plano ? l0 : w0 * l0 + w1 * l1 + w2 * l2;
+      let k = l * 4.4 + .2;
+      if (modo === 0) k += (by - .5) * DITHER;
+      k = Math.floor(k);
+      pix[i] = ramp[k < (modo === 1 ? 1 : 0) ? (modo === 1 ? 1 : 0) : k > 4 ? 4 : k];
+    }
+  }
+  // un triángulo más chico que un píxel (la punta de un colmillo) igual deja su píxel
+  if (!pinto) {
+    const ix = ((p0.sx + p1.sx + p2.sx) / 3) | 0, iy = ((p0.sy + p1.sy + p2.sy) / 3) | 0;
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
+    const d = (d0 + d1 + d2) / 3 + bias, i = iy * W + ix;
+    if (d > zb[i]) { zb[i] = d; const k = Math.floor((l0 + l1 + l2) / 3 * 4.4 + .2); pix[i] = ramp[clamp(k, modo === 1 ? 1 : 0, 4)]; }
+  }
+}
+// na, nb, nc: normales de cada vértice (si vienen, la luz se interpola dentro del triángulo)
+function tri(a, b, c, color, mode, bias, na, nb, nc) {
+  const ramp = rampOf(color), modo = MODO_TONO[mode] || 0;
+  let l0, l1, l2;
+  if (na) { l0 = luzDe(na); l1 = luzDe(nb); l2 = luzDe(nc); }
+  else l0 = l1 = l2 = luzDe(v3.norm(v3.cross(v3.sub(b, a), v3.sub(c, a))));
+  const p0 = project(a[0], a[1], a[2]), p1 = project(b[0], b[1], b[2]), p2 = project(c[0], c[1], c[2]);
+  if (NUCLEO) { RAMPA_W.set(ramp); NUCLEO.triangulo(p0.sx, p0.sy, p0.d, p1.sx, p1.sy, p1.d, p2.sx, p2.sy, p2.d, l0, l1, l2, modo, bias || 0, fadeCut, DITHER); return; }
+  rasterTri(p0, p1, p2, ramp, modo, l0, l1, l2, bias);
+}
+
+// sombra de un triángulo: se aplasta contra el suelo, corrido a la derecha según su altura
+function triSombra(a, b, c, fuerza = 1) {
+  const q = p => project(p[0] + SHADOW_X * p[2], p[1] + SHADOW_Y * p[2], 0);
+  const p0 = q(a), p1 = q(b), p2 = q(c);
+  if (NUCLEO) { NUCLEO.sombra_triangulo(p0.sx, p0.sy, p1.sx, p1.sy, p2.sx, p2.sy, fuerza); return; }
+  const area = (p1.sx - p0.sx) * (p2.sy - p0.sy) - (p1.sy - p0.sy) * (p2.sx - p0.sx);
+  if (Math.abs(area) < 1e-6) return;
+  const x0 = Math.max(0, Math.floor(Math.min(p0.sx, p1.sx, p2.sx))), x1 = Math.min(W - 1, Math.ceil(Math.max(p0.sx, p1.sx, p2.sx)));
+  const y0 = Math.max(0, Math.floor(Math.min(p0.sy, p1.sy, p2.sy))), y1 = Math.min(H - 1, Math.ceil(Math.max(p0.sy, p1.sy, p2.sy)));
+  // igual que rasterTri: coordenadas baricéntricas que se avanzan sumando
+  const inv = 1 / area, a0 = -(p2.sy - p1.sy) * inv, b0 = (p2.sx - p1.sx) * inv, a1 = -(p0.sy - p2.sy) * inv, b1 = (p0.sx - p2.sx) * inv;
+  const px0 = x0 + .5, py0 = y0 + .5;
+  let f0 = ((p1.sx - px0) * (p2.sy - py0) - (p1.sy - py0) * (p2.sx - px0)) * inv;
+  let f1 = ((p2.sx - px0) * (p0.sy - py0) - (p2.sy - py0) * (p0.sx - px0)) * inv;
+  for (let iy = y0; iy <= y1; iy++, f0 += b0, f1 += b1) {
+    let w0 = f0, w1 = f1, i = iy * W + x0;
+    for (let ix = x0; ix <= x1; ix++, w0 += a0, w1 += a1, i++) {
+      if (w0 < 0 || w1 < 0 || 1 - w0 - w1 < 0) continue;
+      if (shadowMask[i] < fuerza) shadowMask[i] = fuerza;
+    }
+  }
+}
+
+/* ---------- una malla: vértices y caras con color ---------- */
+// m = { v: [[x,y,z]...], f: [[i, j, k, color, mode]...] }
+const nuevaMalla = () => ({ v: [], f: [] });
+function unir(...ms) {
+  const out = nuevaMalla();
+  for (const m of ms) {
+    const o = out.v.length;
+    out.v.push(...m.v);
+    for (const f of m.f) out.f.push([f[0] + o, f[1] + o, f[2] + o, f[3], f[4], f[5]]);
+  }
+  return out;
+}
+function mover(m, fn) { return { v: m.v.map(fn), f: m.f }; }
+// coloca una malla en el mundo: escala, giro sobre z y posición
+function colocar(m, x, y, z, yaw = 0, k = 1) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return m.v.map(p => [x + (p[0] * c - p[1] * s) * k, y + (p[0] * s + p[1] * c) * k, z + p[2] * k]);
+}
+// dibuja una malla con vértices ya colocados. opts.sombra: también proyecta su sombra
+// normales por vértice, promediando las caras que lo tocan (las caras 'plano' no se suavizan)
+function normalesDe(m, V) {
+  const N = V.map(() => [0, 0, 0]);
+  for (const f of m.f) {
+    if (f[5]) continue;
+    const n = v3.cross(v3.sub(V[f[1]], V[f[0]]), v3.sub(V[f[2]], V[f[0]]));
+    for (let k = 0; k < 3; k++) {
+      const acc = N[f[k]], s = v3.dot(acc, n) < 0 ? -1 : 1; // caras con orden distinto no se anulan
+      acc[0] += n[0] * s; acc[1] += n[1] * s; acc[2] += n[2] * s;
+    }
+  }
+  return N.map(v3.norm);
+}
+function dibujarMalla(m, verts, opts = {}) {
+  const V = verts || m.v;
+  const suave = (opts.suave == null ? SUAVE : opts.suave) && !m.plano;
+  const N = suave ? normalesDe(m, V) : null;
+  for (const f of m.f) {
+    const a = V[f[0]], b = V[f[1]], c = V[f[2]];
+    if (N && !f[5]) {
+      // la normal de cada vértice se orienta igual que la de la cara, para que la luz no se invierta
+      const fn = v3.cross(v3.sub(b, a), v3.sub(c, a)), o = n => v3.dot(n, fn) < 0 ? v3.mul(n, -1) : n;
+      tri(a, b, c, f[3], f[4] || opts.mode, opts.bias, o(N[f[0]]), o(N[f[1]]), o(N[f[2]]));
+    } else tri(a, b, c, f[3], f[4] || opts.mode, opts.bias);
+    if (opts.sombra) triSombra(a, b, c);
+  }
+}
+
+/* ---------- constructores ---------- */
+// caja hecha de triángulos (no deja huecos a ninguna escala)
+function caja(x0, y0, z0, x1, y1, z1, col, mode) {
+  const m = nuevaMalla();
+  m.v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+  for (const [a, b, c, d] of [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [0, 3, 2, 1]]) {
+    m.f.push([a, b, c, col, mode, 1], [a, c, d, col, mode, 1]);
+  }
+  return m;
+}
+// anillo de n puntos alrededor de un centro, en el plano formado por u y w
+const anillo = (c, u, w, rx, ry, n, giro = 0) => Array.from({ length: n }, (_, k) => {
+  const a = giro + k / n * Math.PI * 2;
+  return v3.add(c, v3.add(v3.mul(u, Math.cos(a) * rx), v3.mul(w, Math.sin(a) * ry)));
+});
+// une anillos consecutivos con caras. colorDe(i) da el color de la franja i
+function coserAnillos(m, anillos, colorDe, mode, tapar = [true, true]) {
+  const n = anillos[0].length, o = m.v.length;
+  anillos.forEach(r => m.v.push(...r));
+  for (let i = 0; i < anillos.length - 1; i++) for (let k = 0; k < n; k++) {
+    const a = o + i * n + k, b = o + i * n + (k + 1) % n, c = o + (i + 1) * n + (k + 1) % n, d = o + (i + 1) * n + k;
+    const col = colorDe(i, k);
+    m.f.push([a, b, c, col, mode], [a, c, d, col, mode]);
+  }
+  const tapa = (ring, col) => {
+    const ctr = m.v.length; m.v.push(v3.mul(ring.reduce((s, p) => v3.add(s, p), [0, 0, 0]), 1 / n));
+    const base = o + anillos.indexOf(ring) * n;
+    for (let k = 0; k < n; k++) m.f.push([ctr, base + k, base + (k + 1) % n, col, mode]);
+  };
+  if (tapar[0]) tapa(anillos[0], colorDe(0, 0));
+  if (tapar[1]) tapa(anillos[anillos.length - 1], colorDe(anillos.length - 2, 0));
+  return m;
+}
+// torno: gira un perfil [[radio, altura], ...] alrededor del eje z. sx/sy aplastan (óvalos)
+function torno(perfil, n, colorDe, opts = {}) {
+  const sx = opts.sx || 1, sy = opts.sy || 1, giro = opts.giro || 0;
+  const col = typeof colorDe === 'function' ? colorDe : () => colorDe;
+  const anillos = perfil.map(([r, z]) => anillo([0, 0, z], [1, 0, 0], [0, 1, 0], r * sx, r * sy, n, giro));
+  return coserAnillos(nuevaMalla(), anillos, col, opts.mode, opts.tapar || [true, true]);
+}
+// tubo que sigue un camino de puntos con radios; radio 0 al final = punta (cacho, garra, colmillo)
+function tubo(camino, radios, n, colorDe, opts = {}) {
+  const col = typeof colorDe === 'function' ? colorDe : () => colorDe;
+  let prevN = null;
+  const anillos = camino.map((p, i) => {
+    const t = v3.norm(v3.sub(camino[Math.min(i + 1, camino.length - 1)], camino[Math.max(i - 1, 0)]));
+    let nrm = prevN ? v3.sub(prevN, v3.mul(t, v3.dot(prevN, t))) : v3.cross(t, Math.abs(t[2]) < .9 ? [0, 0, 1] : [1, 0, 0]);
+    nrm = v3.norm(nrm); prevN = nrm;
+    const bi = v3.cross(t, nrm), r = radios[i];
+    return anillo(p, nrm, bi, r * (opts.aplanar || 1), r, n);
+  });
+  return coserAnillos(nuevaMalla(), anillos, col, opts.mode, opts.tapar || [true, false]);
+}
+// cono de la base a la punta
+const cono = (base, punta, r, n, col, mode) => tubo([base, punta], [r, 0], n, col, { mode, tapar: [true, false] });
+// curva suave por puntos de control (para cachos curvos, colas, llamas)
+function curva(ctrl, pasos) {
+  const out = [];
+  for (let s = 0; s <= pasos; s++) {
+    const t = s / pasos * (ctrl.length - 1), i = Math.min(Math.floor(t), ctrl.length - 2), f = t - i;
+    const p0 = ctrl[Math.max(i - 1, 0)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(i + 2, ctrl.length - 1)];
+    out.push([0, 1, 2].map(k => .5 * (2 * p1[k] + (-p0[k] + p2[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f * f + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * f * f * f)));
+  }
+  return out;
+}
+// lámina plana con grosor: un polígono [[u,v]...] en el plano (origen, ejeU, ejeV), extruido a lo largo de su normal
+function lamina(poly, grosor, origen, U, Vv, col, mode) {
+  const m = nuevaMalla(), N = v3.mul(v3.norm(v3.cross(U, Vv)), grosor / 2), n = poly.length;
+  const P = ([u, v], s) => v3.add(v3.add(origen, v3.add(v3.mul(U, u), v3.mul(Vv, v))), v3.mul(N, s));
+  poly.forEach(q => m.v.push(P(q, 1)));
+  poly.forEach(q => m.v.push(P(q, -1)));
+  for (const [a, b, c] of orejas(poly)) m.f.push([a, b, c, col, mode, 1], [a + n, c + n, b + n, col, mode, 1]);
+  for (let k = 0; k < n; k++) { const j = (k + 1) % n; m.f.push([k, j, j + n, col, mode, 1], [k, j + n, k + n, col, mode, 1]); }
+  return m;
+}
+// triangula un polígono simple (también cóncavo) cortando "orejas"
+function orejas(poly) {
+  const idx = poly.map((_, i) => i), out = [];
+  const area = poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
+  const sg = area > 0 ? 1 : -1;
+  const cruz = (a, b, c) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * sg;
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 5000) {
+    let corte = false;
+    for (let k = 0; k < idx.length; k++) {
+      const ia = idx[(k + idx.length - 1) % idx.length], ib = idx[k], ic = idx[(k + 1) % idx.length];
+      const a = poly[ia], b = poly[ib], c = poly[ic];
+      if (cruz(a, b, c) <= 0) continue;
+      const dentro = idx.some(j => j !== ia && j !== ib && j !== ic && cruz(a, b, poly[j]) > 0 && cruz(b, c, poly[j]) > 0 && cruz(c, a, poly[j]) > 0);
+      if (dentro) continue;
+      out.push([ia, ib, ic]); idx.splice(k, 1); corte = true; break;
+    }
+    if (!corte) break;
+  }
+  if (idx.length === 3) out.push([idx[0], idx[1], idx[2]]);
+  return out;
+}
+// letras de bloque (3×5) extruidas, para números y letreros como "2026"
+const LETRAS = {
+  '0': ['###', '#.#', '#.#', '#.#', '###'], '1': ['.#.', '##.', '.#.', '.#.', '###'], '2': ['###', '..#', '###', '#..', '###'],
+  '3': ['###', '..#', '.##', '..#', '###'], '4': ['#.#', '#.#', '###', '..#', '..#'], '5': ['###', '#..', '###', '..#', '###'],
+  '6': ['###', '#..', '###', '#.#', '###'], '7': ['###', '..#', '.#.', '.#.', '.#.'], '8': ['###', '#.#', '###', '#.#', '###'],
+  '9': ['###', '#.#', '###', '..#', '###'],
+};
+function texto3d(str, celda, grosor, origen, U, Vv, col, mode) {
+  const partes = [];
+  // cada tramo seguido de una fila es una sola pieza, para que no se vean costuras entre celdas
+  [...str].forEach((ch, n) => (LETRAS[ch] || []).forEach((fila, r) => {
+    for (const m of fila.matchAll(/#+/g)) {
+      const u0 = (n * 4 + m.index) * celda, u1 = u0 + m[0].length * celda, v = (4 - r) * celda;
+      partes.push(lamina([[u0, v], [u1, v], [u1, v + celda], [u0, v + celda]], grosor, origen, U, Vv, col, mode));
+    }
+  }));
+  return unir(...partes);
+}
+
+/* ---------- puente con Blender: archivos .obj ---------- */
+// lee un .obj (y su .mtl) exportado desde Blender. "s 0" = caras planas, "s 1" = suaves.
+// Los colores salen del color difuso (Kd) de cada material. Ejes: los mismos de Blender (Z arriba, X adelante).
+function cargarOBJ(obj, mtl = '') {
+  const colores = {};
+  let cur = null;
+  for (const linea of mtl.split(/\r?\n/)) {
+    const t = linea.trim().split(/\s+/);
+    if (t[0] === 'newmtl') cur = t.slice(1).join(' ');
+    else if (t[0] === 'Kd' && cur) colores[cur] = t.slice(1, 4).map(v => Math.round(Math.pow(+v, 1 / 2.2) * 255)); // Blender guarda color lineal
+  }
+  const m = nuevaMalla();
+  let col = [200, 200, 200], plano = 0;
+  for (const linea of obj.split(/\r?\n/)) {
+    const t = linea.trim().split(/\s+/);
+    if (t[0] === 'v') m.v.push([+t[1], +t[2], +t[3]]);
+    else if (t[0] === 'usemtl') { const nm = t.slice(1).join(' '); col = colores[nm] || (nm.match(/^c_(\d+)_(\d+)_(\d+)/) || []).slice(1, 4).map(Number); if (!col.length) col = [200, 200, 200]; }
+    else if (t[0] === 's') plano = t[1] === '0' || t[1] === 'off' ? 1 : 0;
+    else if (t[0] === 'f') {
+      const idx = t.slice(1).map(q => { const i = parseInt(q, 10); return i < 0 ? m.v.length + i : i - 1; });
+      for (let k = 1; k < idx.length - 1; k++) m.f.push([idx[0], idx[k], idx[k + 1], col, undefined, plano]);
+    }
+  }
+  return m;
+}
+// escribe una malla como .obj + .mtl para abrirla y editarla en Blender
+function aOBJ(m, nombre) {
+  const mats = new Map(), lineas = [`# ${nombre}: exportado desde Bogotá en píxeles`, `mtllib ${nombre}.mtl`, `o ${nombre}`];
+  for (const p of m.v) lineas.push(`v ${p[0].toFixed(4)} ${p[1].toFixed(4)} ${p[2].toFixed(4)}`);
+  let matAct = null, sAct = null;
+  for (const f of m.f) {
+    const c = f[3].map(v => Math.round(v)), nm = `c_${c[0]}_${c[1]}_${c[2]}`;
+    mats.set(nm, c);
+    if (nm !== matAct) { lineas.push(`usemtl ${nm}`); matAct = nm; }
+    const s = f[5] ? '0' : '1';
+    if (s !== sAct) { lineas.push(`s ${s}`); sAct = s; }
+    lineas.push(`f ${f[0] + 1} ${f[1] + 1} ${f[2] + 1}`);
+  }
+  const mtl = [...mats].map(([nm, c]) => `newmtl ${nm}\nKd ${c.map(v => Math.pow(v / 255, 2.2).toFixed(4)).join(' ')}\n`).join('\n');
+  return { obj: lineas.join('\n') + '\n', mtl };
+}
+// los modelos que el anfitrión (render.mjs o el editor) cargó desde la carpeta modelos/
+const MODELOS = window.PP_MODELOS || {};
+// usa el modelo de Blender si existe; si no, el que está hecho en código
+function modelo(nombre, hacer) {
+  const md = MODELOS[nombre];
+  if (md) return cargarOBJ(md.obj, md.mtl || '');
+  return hacer();
+}
+
+</script>
+<script>
+'use strict';
+// Gente del carnaval: cada persona es distinta en cuerpo, ropa, cabeza, gesto y ritmo.
+// Se carga después de engine.js y malla.js. Usa figure() del motor para el esqueleto
+// y mallas low-poly para la ruana, el sombrero, la gorra, el morral y lo que tengan en la mano.
+
+// la misma geometría que figure(): dónde quedan la cabeza y los hombros para una pose dada
+function cuerpoDe(px, py, yaw, pose) {
+  const fx = Math.cos(yaw), fy = Math.sin(yaw), sx = -fy, sy = fx, base = pose.z || 0, k = pose.scale || 1;
+  const P = (a, b, c) => [px + (fx * a + sx * b) * k, py + (fy * a + sy * b) * k, c * k + base];
+  const crouch = pose.crouch || 0, lean = pose.lean || 0, hipZ = 1.28 - crouch * .4, hipA = -crouch * .15;
+  const shA = hipA + Math.sin(lean) * .95, shZ = hipZ + Math.cos(lean) * .95;
+  return { P, k, fx, fy, shA, shZ, hipA, hipZ, lean, head: P(shA + Math.sin(lean) * .32, 0, shZ + .36) };
+}
+
+// mallas de prendas, hechas una sola vez y luego colocadas en cada cuadro
+const PRENDA = {};
+function prenda(clave, hacer) { return PRENDA[clave] || (PRENDA[clave] = hacer()); }
+
+// ruana de lana: cae de los hombros como un poncho, más ancha a los lados que adelante.
+// patron: 'rayas' (finas), 'bandas' (dos franjas en el borde), 'guarda' (borde en zigzag), 'liso'
+function mallaRuana(c1, c2, patron, largo) {
+  const perfil = [[.17, .1], [.42, .0], [.55, -.14], [.59, -.34], [.6, -.56 * largo], [.6, -.72 * largo], [.61, -.84 * largo]];
+  const colorDe = (i, k) => {
+    if (patron === 'rayas') return i % 2 ? c2 : c1;
+    if (patron === 'bandas') return i === 3 || i === 5 ? c2 : c1;
+    if (patron === 'guarda') return i >= 4 && (k + i) % 2 ? c2 : c1;
+    return c1;
+  };
+  const m = torno(perfil, 12, colorDe, { sx: .78, sy: 1.18, mode: 'solid', tapar: [true, false] });
+  // una ruana es un cuadrado de lana con un hueco para la cabeza: cae más larga adelante y atrás que sobre los brazos
+  const V = m.v.map(p => {
+    if (p[2] > -.3) return p;
+    const caida = Math.abs(Math.cos(Math.atan2(p[1] / 1.18, p[0] / .78)));
+    return [p[0], p[1] * (1 - caida * .08), p[2] - caida * .26 * clamp((-p[2] - .3) / .5, 0, 1)];
+  });
+  // flecos: hilitos cortos del color de la franja en todo el borde
+  const borde = V.slice(-12), flecos = [];
+  for (let k = 0; k < 12; k++) for (const f of [0, .5]) {
+    const a = borde[k], b = borde[(k + 1) % 12], q = v3.lerp(a, b, f);
+    flecos.push(tubo([q, [q[0] * 1.02, q[1] * 1.02, q[2] - .1]], [.025, .01], 3, c2, { mode: 'solid' }));
+  }
+  return unir({ v: V, f: m.f }, ...flecos);
+}
+const mallaSombrero = (c, ala = .5) => torno([[0, 0], [ala, -.02], [ala, .03], [.22, .06], [.2, .3], [.13, .34], [0, .34]], 10, (i) => i === 3 ? [c[0] * .55, c[1] * .55, c[2] * .55] : c, { mode: 'solid' });
+const mallaGorra = c => unir(
+  torno([[.2, 0], [.21, .08], [.16, .17], [0, .2]], 8, c, { mode: 'solid', tapar: [false, true] }),
+  lamina([[0, -.17], [.32, -.12], [.32, .12], [0, .17]], .03, [.12, 0, .02], [1, 0, 0], [0, 1, 0], c, 'solid'),
+);
+const mallaGorro = (c, c2) => unir(
+  torno([[.21, -.02], [.22, .1], [.17, .22], [.06, .28], [0, .29]], 8, (i) => i === 0 ? c2 : c, { mode: 'solid' }),
+);
+const mallaMorral = c => caja(-.16, -.24, -.3, .16, .24, .3, c, 'solid');
+const mallaBotella = () => torno([[.05, 0], [.06, .2], [.03, .28], [.025, .34]], 6, [60, 120, 70], { mode: 'solid' });
+const mallaCelular = () => caja(-.015, -.06, -.1, .015, .06, .1, [30, 30, 36], 'solid');
+const mallaSilla = c => unir(
+  caja(-.27, -.27, .58, .27, .27, .64, c, 'solid'),
+  lamina([[-.27, 0], [.27, 0], [.25, .58], [-.25, .58]], .05, [-.27, 0, .64], [0, 1, 0], [0, 0, 1], c, 'solid'),
+  ...[[-.23, -.23], [.23, -.23], [.23, .23], [-.23, .23]].map(([a, b]) => tubo([[a, b, .58], [a * 1.15, b * 1.15, 0]], [.035, .035], 5, c, { mode: 'solid' })),
+);
+
+function ponerMalla(m, pos, yaw, k = 1, extra = {}) {
+  dibujarMalla(m, colocar(m, pos[0], pos[1], pos[2], yaw, k), { sombra: extra.sombra !== false, mode: 'solid' });
+}
+
+// una persona. o: { x, y, yaw, alto, bulk, piel, pelo, ropa: {tipo, c1, c2, patron, largo}, cabeza: {tipo, c}, morral, gesto, ph, vel, sentado, talco, silla }
+function persona(o, t) {
+  const fase = t * (o.vel || 1) + (o.ph || 0);
+  const pose = { scale: o.alto || 1, bulk: o.bulk || 1, stance: o.sentado ? .32 : .08 + (o.abierto || 0), lean: Math.sin(fase * 1.3) * .035 + (o.inclinar || 0) };
+  if (o.sentado) { pose.crouch = 1; pose.z = (o.z || 0) - .24; } else pose.z = o.z || 0;
+  // gestos: cada uno con su ritmo, nunca dos personas iguales
+  let armR = .1 + Math.sin(fase * .9) * .05, armL = .08 + Math.sin(fase * .7 + 1) * .05, enMano = null;
+  switch (o.gesto) {
+    case 'celular': armR = 2.35 + Math.sin(fase * .6) * .08; enMano = 'celular'; break;
+    case 'aplaudir': { const a = Math.abs(Math.sin(fase * 4)); armR = 1.15 + a * .25; armL = 1.15 + a * .25; break; }
+    case 'saludar': armR = 2.7 + Math.sin(fase * 5) * .25; break;
+    case 'tomar': armR = Math.sin(fase * .5) > .3 ? 2.4 : .9; enMano = 'botella'; break;
+    case 'señalar': armR = 1.6; armL = .2; break;
+    case 'brazos': armR = armL = .35; pose.lean += .05; break;
+    case 'bailar': armR = 1.4 + Math.sin(fase * 4) * .7; armL = 1.4 - Math.sin(fase * 4) * .7; pose.lean += Math.sin(fase * 2) * .1; break;
+    case 'lanzar': { const s = (fase % 3.2) / 3.2; armR = s < .25 ? 2.8 * Math.sin(s / .25 * Math.PI) : .2; break; }
+  }
+  pose.armR = armR; pose.armL = armL;
+  const r = o.ropa || {}, piel = o.piel || [204, 150, 112];
+  const pal = {
+    shirt: r.tipo === 'chaleco' ? [244, 112, 28] : (r.c1 || [60, 60, 70]),
+    stripe: r.tipo === 'chaleco' ? [214, 220, 226] : (r.tipo === 'chaqueta' ? r.c1 : (r.c2 || r.c1 || [60, 60, 70])),
+    legs: o.pantalon || [52, 50, 62], hair: o.talco > .6 ? [236, 234, 228] : (o.pelo || [30, 24, 22]), skin: piel,
+  };
+  if (o.silla) ponerMalla(prenda('silla' + o.silla, () => mallaSilla(o.silla)), [o.x, o.y, 0], o.yaw, .95);
+  const mano = figure(o.x, o.y, o.yaw, pose, pal, dynamicAdd);
+  const c = cuerpoDe(o.x, o.y, o.yaw, pose);
+  if (r.tipo === 'ruana') {
+    const m = prenda(`ruana${r.c1}${r.c2}${r.patron}${r.largo}`, () => mallaRuana(r.c1, r.c2 || r.c1, r.patron, r.largo || 1));
+    ponerMalla(m, c.P(c.shA, 0, c.shZ + .02), o.yaw, c.k * (o.bulk || 1) ** .5);
+  }
+  if (o.morral) ponerMalla(prenda('morral' + o.morral, () => mallaMorral(o.morral)), c.P(c.shA - .36, 0, c.shZ - .38), o.yaw, c.k);
+  const cab = o.cabeza || {}, top = [c.head[0], c.head[1], c.head[2] + .2 * c.k];
+  if (cab.tipo === 'sombrero') ponerMalla(prenda('som' + cab.c + cab.ala, () => mallaSombrero(cab.c, cab.ala || .5)), top, o.yaw, c.k);
+  if (cab.tipo === 'gorra') ponerMalla(prenda('gor' + cab.c, () => mallaGorra(cab.c)), [top[0], top[1], top[2] - .1 * c.k], o.yaw + (cab.atras ? Math.PI : 0), c.k);
+  if (cab.tipo === 'gorro') ponerMalla(prenda('gro' + cab.c, () => mallaGorro(cab.c, cab.c2 || cab.c)), [top[0], top[1], top[2] - .12 * c.k], o.yaw, c.k);
+  if (enMano === 'celular') ponerMalla(prenda('cel', mallaCelular), mano, o.yaw, c.k, { sombra: false });
+  if (enMano === 'botella') ponerMalla(prenda('bot', mallaBotella), [mano[0], mano[1], mano[2] - .1], o.yaw, c.k, { sombra: false });
+  // talco pegado en pelo y hombros: puntitos blancos fijos para cada persona
+  if (o.talco) for (let n = 0; n < 6 * o.talco; n++) {
+    const a = hash(n, o.ph * 9) * 6.283, h = hash(o.ph * 7, n);
+    sphere(c.head[0] + Math.cos(a) * .2 * c.k, c.head[1] + Math.sin(a) * .2 * c.k, c.head[2] + (.05 + h * .2) * c.k, .05, [248, 247, 242], 'solid');
+  }
+  return mano;
+}
+
+// arma una multitud variada con una semilla: nadie se repite
+const PIELES = [[204, 150, 112], [176, 124, 92], [222, 172, 134], [150, 104, 78], [192, 136, 100]];
+const LANAS = [[120, 78, 50], [70, 68, 74], [140, 120, 92], [44, 70, 120], [150, 44, 46], [96, 100, 88], [184, 172, 150], [82, 56, 44]];
+const CLAROS = [[226, 212, 184], [196, 58, 52], [236, 230, 216], [72, 52, 40], [214, 170, 60], [40, 38, 44]];
+const CHAQUETAS = [[40, 44, 60], [120, 30, 40], [30, 80, 70], [90, 90, 96], [200, 200, 196], [50, 90, 160]];
+const GESTOS = ['quieto', 'quieto', 'celular', 'aplaudir', 'saludar', 'tomar', 'señalar', 'brazos', 'lanzar', 'celular'];
+function multitud(rnd, n, lugar) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const pick = a => a[Math.floor(rnd() * a.length)];
+    const tipo = rnd() < .58 ? 'ruana' : 'chaqueta'; // los chalecos naranja son de logística: se ponen a mano, pocos
+    const cab = rnd();
+    out.push({
+      ...lugar(i, rnd),
+      alto: .88 + rnd() * .2, bulk: .95 + rnd() * .25, abierto: rnd() * .1,
+      piel: pick(PIELES), pelo: rnd() < .15 ? [90, 86, 80] : [26 + rnd() * 20, 22, 20],
+      pantalon: rnd() < .5 ? [44, 52, 80] : pick([[52, 50, 62], [70, 60, 50], [30, 30, 34]]),
+      ropa: tipo === 'ruana' ? { tipo, c1: pick(LANAS), c2: pick(CLAROS), patron: pick(['rayas', 'bandas', 'guarda', 'liso', 'bandas']), largo: .85 + rnd() * .3 }
+        : { tipo, c1: pick(CHAQUETAS) },
+      cabeza: cab < .35 ? { tipo: 'sombrero', c: pick([[58, 48, 44], [196, 172, 120], [40, 38, 42], [120, 96, 70]]), ala: .42 + rnd() * .16 }
+        : cab < .6 ? { tipo: 'gorra', c: pick([[230, 230, 226], [40, 40, 46], [190, 40, 40], [40, 80, 150]]), atras: rnd() < .2 }
+        : cab < .72 ? { tipo: 'gorro', c: pick([[150, 40, 50], [60, 90, 70], [200, 190, 170]]), c2: pick(CLAROS) } : {},
+      morral: rnd() < .3 ? pick([[40, 40, 48], [70, 90, 60], [120, 40, 40]]) : null,
+      gesto: pick(GESTOS), ph: rnd() * 20, vel: .7 + rnd() * .7, talco: rnd() < .4 ? .3 + rnd() * .7 : 0,
+    });
+  }
+  return out;
+}
+
+</script>
+<script>
+'use strict';
+// Efectos de entrada y salida, y modo de color. Se aplican sobre el cuadro ya dibujado (pix),
+// así que sirven para cualquier escena y para los dos motores. Todo en píxeles enteros, sin suavizado.
+//
+// Ajustes (en PP_SCENE, los pone el editor):
+//   entrada: { tipo, dur }   salida: { tipo, dur }   fondoEfecto: 'blanco' | 'negro'
+//   modoColor: 'color' | 'gris' | 'bn'   (bn = blanco y negro de 1 bit con tramado)
+// Tipos: ninguno, tramado, circulo, circulo-tramado, diamante, pixelado, barrido, persiana
+const FX_TIPOS = {
+  ninguno: 'Ninguno', tramado: 'Tramado (Bayer)', circulo: 'Círculo', 'circulo-tramado': 'Círculo tramado',
+  diamante: 'Diamante isométrico', pixelado: 'Pixelado', barrido: 'Barrido diagonal', persiana: 'Persiana',
+};
+const FX_B8 = (() => { // matriz Bayer 8×8: 64 niveles, transiciones más finas que la 4×4 del motor
+  const m = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+  return m.map(v => (v + .5) / 64);
+})();
+const fxBayer = (x, y) => FX_B8[(y & 7) * 8 + (x & 7)];
+const fxCopia = { buf: null };
+
+// ¿este píxel queda tapado? (función pura: el editor la usa también para sus miniaturas)
+function fxTapa(tipo, x, y, w, h, k, entra) {
+  const by = fxBayer(x, y), cx = w / 2, cy = h / 2, rmax = Math.hypot(cx, cy);
+  switch (tipo) {
+    case 'tramado': return by < k;
+    case 'circulo': return Math.hypot(x + .5 - cx, y + .5 - cy) > (1 - k) * rmax;
+    case 'circulo-tramado': return Math.hypot(x + .5 - cx, y + .5 - cy) / rmax + (by - .5) * .18 > (1 - k) * 1.09;
+    case 'diamante': return (Math.abs(x + .5 - cx) / 2 + Math.abs(y + .5 - cy)) / (cx / 2 + cy) + (by - .5) * .08 > (1 - k) * 1.04;
+    case 'barrido': { const p = entra ? 1 - ((x / w) * .5 + (y / h) * .5) : (x / w) * .5 + (y / h) * .5; return p + (by - .5) * .12 < k * 1.12 - .06; }
+    case 'persiana': return ((y % 12) / 12) < k;
+    case 'pixelado': return k > .75 && by < (k - .75) / .25;
+  }
+  return false;
+}
+// cuánto del cuadro está tapado (0 = nada, 1 = todo) en el segundo t
+function fxAvance(t, dur, cfg) {
+  const e = cfg.entrada, s = cfg.salida;
+  if (e && e.tipo && e.tipo !== 'ninguno' && e.dur > 0 && t < e.dur) return { k: 1 - t / e.dur, tipo: e.tipo, entra: true };
+  if (s && s.tipo && s.tipo !== 'ninguno' && s.dur > 0 && t > dur - s.dur) return { k: Math.min(1, (t - (dur - s.dur)) / s.dur), tipo: s.tipo, entra: false };
+  return null;
+}
+
+function postProceso(t) {
+  const cfg = SCENE, dur = cfg.dur || (window.__escena && window.__escena.DUR) || 6;
+  const fondo = cfg.fondoEfecto === 'negro' ? 0xff191b1c : 0xffffffff;
+  const av = fxAvance(t, dur, cfg);
+  if (av) {
+    const k = av.k;
+    if (av.tipo === 'pixelado') {
+      // los píxeles se agrandan en bloques y al final se disuelven
+      const b = 1 + Math.round(k * k * 22);
+      if (!fxCopia.buf || fxCopia.buf.length !== pix.length) fxCopia.buf = new Uint32Array(pix.length);
+      fxCopia.buf.set(pix);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const sx = Math.min(W - 1, Math.floor(x / b) * b + (b >> 1)), sy = Math.min(H - 1, Math.floor(y / b) * b + (b >> 1));
+        pix[y * W + x] = k > .75 && fxBayer(x, y) < (k - .75) / .25 ? fondo : fxCopia.buf[sy * W + sx];
+      }
+    } else {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (fxTapa(av.tipo, x, y, W, H, k, av.entra)) pix[y * W + x] = fondo;
+    }
+  }
+  const modo = cfg.modoColor;
+  if (modo === 'gris' || modo === 'bn') {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, c = pix[i];
+      const l = (.3 * (c & 255) + .59 * (c >> 8 & 255) + .11 * (c >> 16 & 255)) / 255;
+      if (modo === 'gris') { const g = Math.round(l * 255); pix[i] = (255 << 24 | g << 16 | g << 8 | g) >>> 0; }
+      else pix[i] = l + (fxBayer(x, y) - .5) * .55 > .42 ? 0xffffffff : 0xff191b1c;
+    }
+  }
+}
+
+</script>
+<script>
+'use strict';
+// Corre la versión jugable de una escena (__escena.juego): tamaño en pantalla, clics, arrastres, teclas y el bucle a 30 cuadros/s.
+// Lo usan jugar.html (desde el Taller) y los juegos exportados (un solo archivo, sin servidor).
+//
+// La escena puede ofrecer: iniciar(), paso(dt), hud() → {izquierda, derecha, mensaje, fin},
+//   y para la entrada: clic(x, y)  o  presionar(x, y) / mover(x, y) / soltar()  (en píxeles del lienzo),  tecla(k).
+function arrancarJuego() {
+  const juego = window.__escena && window.__escena.juego, $ = id => document.getElementById(id);
+  if (!juego) { $('titulo').innerHTML = '<b>Esta escena todavía no tiene versión jugable</b>'; return; }
+  $('titulo').innerHTML = `<b>${juego.titulo}</b>`; $('ayuda').textContent = juego.ayuda;
+  const lienzo = $('c');
+
+  // tamaño: "pantalla" llena todo lo que se pueda (puede quedar con píxeles de tamaño desigual),
+  // "nítido" usa solo múltiplos enteros (todos los píxeles iguales, pero puede quedar más chico)
+  const TAMANOS = ['pantalla', 'nítido'];
+  let tamano = 'pantalla';
+  try { tamano = localStorage.getItem('pixeles-tamano') || 'pantalla'; } catch {}
+  function ajustar() {
+    const margen = 84, k = Math.min(innerWidth / W, (innerHeight - margen) / H);
+    const dpr = devicePixelRatio || 1, esc = tamano === 'nítido' ? Math.max(1, Math.floor(k * dpr)) / dpr : k;
+    lienzo.style.width = Math.round(W * esc) + 'px'; lienzo.style.height = Math.round(H * esc) + 'px';
+    $('tamano').textContent = 'tamaño: ' + tamano;
+  }
+  $('tamano').addEventListener('click', e => {
+    e.stopPropagation();
+    tamano = TAMANOS[(TAMANOS.indexOf(tamano) + 1) % TAMANOS.length];
+    try { localStorage.setItem('pixeles-tamano', tamano); } catch {}
+    ajustar();
+  });
+  addEventListener('resize', ajustar); ajustar();
+
+  juego.iniciar();
+  const enLienzo = e => { const r = lienzo.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+  let apretado = false;
+  $('stage').addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    apretado = true; $('stage').setPointerCapture(e.pointerId);
+    const [x, y] = enLienzo(e);
+    if (juego.presionar) juego.presionar(x, y); else if (juego.clic) juego.clic(x, y, e.button);
+  });
+  $('stage').addEventListener('pointermove', e => { if (apretado && juego.mover) juego.mover(...enLienzo(e)); });
+  const fin = () => { if (!apretado) return; apretado = false; if (juego.soltar) juego.soltar(); };
+  $('stage').addEventListener('pointerup', fin); $('stage').addEventListener('pointercancel', fin);
+  addEventListener('keydown', e => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault(); if (juego.tecla) juego.tecla(e.key); });
+
+  let ultimo = performance.now(), acc = 0;
+  function bucle(now) {
+    acc += Math.min(.1, (now - ultimo) / 1000); ultimo = now;
+    while (acc >= 1 / 30) { juego.paso(1 / 30); acc -= 1 / 30; }
+    const h = juego.hud();
+    $('marcador').innerHTML = [h.izquierda, h.derecha].filter(Boolean).map(s => `<b>${s}</b>`).join(' &nbsp;·&nbsp; ');
+    const msj = $('mensaje'); msj.textContent = h.mensaje || ''; msj.className = h.fin ? 'fin ' + h.fin : '';
+    requestAnimationFrame(bucle);
+  }
+  requestAnimationFrame(bucle);
+}
+
+</script>
+<script>
+'use strict';
+// @escena w=360 h=280 s=10 originY=10 shadowX=.6 shadowY=-.1
+// Stream Fighters 5: JH de la Cruz vs La Piquiña, round 1. A la misma escala que el motor original (360×280, 10 px/unidad).
+// Tomado de los clips reales de la pelea: arena oscura, lona gris oscuro con la W blanca, esquineros azules,
+// cuerda de arriba blanca y las de abajo azul marino, postes plateados, réferi de camisa azul y pantalón negro.
+// Un boxeador: esqueleto plateado con alas, pantaloneta plateada, guantes rojos, cabezal negro.
+// El otro: sin camisa, pantaloneta camuflada, guantes dorados, cabezal negro. Al 1:45 del round 1 cae de espaldas.
+const FPS_V = SCENE.fps || 30, DUR = SCENE.dur || 9, BPS = 2, EVENTOS = [];
+
+const C = {
+  piso: [26, 28, 40], lona: [62, 64, 72], logo: [238, 238, 240], esquinero: [44, 92, 196], cuerdaAlta: [236, 236, 240], cuerda: [36, 50, 130],
+  poste: [196, 200, 210], delantal: [20, 22, 30], plata: [214, 218, 226], rojo: [220, 40, 44], dorado: [222, 176, 70],
+  camuflado: [96, 98, 96], cabezal: [26, 26, 30], piel: [110, 70, 50], arbitro: [40, 150, 220], silla: [40, 42, 52],
+};
+Object.assign(C, SCENE.paleta || {});
+const RING = 3.4, ALTO = .9; // medio lado del ring y altura de la tarima
+
+/* ---------- suelo: arena oscura flotando en blanco ---------- */
+function groundColor(x, y, ix, iy) {
+  const edge = Math.max(Math.abs(x), Math.abs(y)) / 6.6 + (noise(x * 1.2, y * 1.2) - .5) * .08;
+  if (edge > 1.02) return 0;
+  if (edge > .92 && hash(ix, iy) < (edge - .92) / .1) return 0;
+  return rampOf(C.piso)[clamp(Math.floor(2.4 + (noise(x * 1.5, y * 1.5) - .5) * .5 + (bayerAt(ix, iy) - .5) * .5), 1, 3)];
+}
+
+/* ---------- el ring ---------- */
+function hacerRing() {
+  const p = [];
+  p.push(caja(-RING - .3, -RING - .3, 0, RING + .3, RING + .3, ALTO, C.delantal));
+  // lona: la W blanca grande en el centro, como en la pelea
+  p.push(caja(-RING - .3, -RING - .3, ALTO, RING + .3, RING + .3, ALTO + .02, C.lona));
+  const W_ = [[-1.1, .7], [-.75, .7], [-.45, -.15], [-.15, .55], [.15, .55], [.45, -.15], [.75, .7], [1.1, .7], [.6, -.7], [.3, -.7], [0, .05], [-.3, -.7], [-.6, -.7]];
+  p.push(lamina(W_, .01, [0, 0, ALTO + .03], v3.norm([1, -1, 0]), v3.norm([1, 1, 0]), C.logo));
+  // letreros blancos en el delantal (genéricos: bloques de texto sin marcas)
+  for (const [a, b] of [[-2.4, -.6], [.6, 2.4]]) p.push(caja(a, RING + .3, .3, b, RING + .32, .55, [210, 212, 220]), caja(RING + .3, a, .3, RING + .32, b, .55, [210, 212, 220]));
+  const esquinas = [[-RING, -RING], [RING, -RING], [RING, RING], [-RING, RING]];
+  for (const [x, y] of esquinas) {
+    p.push(tubo([[x, y, ALTO], [x, y, ALTO + 2.0]], [.09, .09], 6, C.poste));
+    p.push(mover(caja(-.16, -.16, ALTO + .6, .16, .16, ALTO + 1.9, C.esquinero), q => [q[0] + x * .98, q[1] + y * .98, q[2]]));
+  }
+  // cuatro cuerdas: la de arriba blanca, las otras azul marino, con amarres blancos
+  for (const [k, z] of [ALTO + .55, ALTO + .95, ALTO + 1.35, ALTO + 1.75].entries()) {
+    const col = k === 3 ? C.cuerdaAlta : C.cuerda;
+    for (let e = 0; e < 4; e++) {
+      const [x0, y0] = esquinas[e], [x1, y1] = esquinas[(e + 1) % 4];
+      p.push(tubo([[x0, y0, z], [x1, y1, z]], [.045, .045], 4, col));
+      if (k === 0) for (const f of [.33, .66]) { const x = lerp(x0, x1, f), y = lerp(y0, y1, f); p.push(caja(x - .03, y - .03, ALTO + .55, x + .03, y + .03, ALTO + 1.75, [230, 230, 234])); }
+    }
+  }
+  // escalera a una esquina
+  for (let k = 0; k < 3; k++) p.push(caja(RING + .35 + k * .25, RING - .8, 0, RING + .6 + k * .25, RING - .2, ALTO - k * .3, [70, 72, 84]));
+  return unir(...p);
+}
+const RING_M = modelo('ring', hacerRing);
+
+// mesa de jueces y sillas de primera fila
+function hacerMesa() {
+  return unir(caja(-1.6, -.4, 0, 1.6, .4, .75, [30, 32, 44]), caja(-1.6, -.42, .3, 1.6, -.4, .7, [200, 202, 210]));
+}
+const MESA = hacerMesa();
+let seed = 5 + (SCENE.semilla || 0);
+const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+const PUBLICO = [];
+for (let k = 0; k < 16; k++) { // gente de primera fila alrededor, en la penumbra
+  const lado = k % 4, f = -4.6 + (k >> 2) * 3.0 + rnd() * .6;
+  const pos = [[f, -5.2], [5.2, f], [f, 5.4], [-5.2, f]][lado];
+  if (lado === 2 && Math.abs(pos[0]) < 2) continue; // ahí va la mesa
+  PUBLICO.push({ x: pos[0], y: pos[1], yaw: Math.atan2(-pos[1], -pos[0]), sentado: true, silla: C.silla, alto: .9 + rnd() * .15, bulk: 1 + rnd() * .2,
+    piel: PIELES[k % 5], ropa: { tipo: 'chaqueta', c1: [[30, 30, 36], [60, 60, 70], [200, 200, 200], [40, 60, 110]][k % 4] },
+    cabeza: k % 3 === 0 ? { tipo: 'gorra', c: [30, 30, 34] } : {}, gesto: ['celular', 'quieto', 'aplaudir', 'celular'][k % 4], ph: rnd() * 9, vel: .8 + rnd() * .5 });
+}
+const JUECES = [-1, 0, 1].map(i => ({ x: i * 1.0, y: 6.0, yaw: -Math.PI / 2, sentado: true, silla: C.silla, ropa: { tipo: 'chaqueta', c1: [26, 26, 30] }, piel: PIELES[i + 2], gesto: 'quieto', ph: i * 3 }));
+
+/* ---------- los boxeadores ---------- */
+// guardia: manos arriba; golpe: un brazo se estira; el tiempo de cada golpe sale del guion de abajo
+function guantes(o, pose, colGuante) {
+  const c = cuerpoDe(o.x, o.y, o.yaw, pose);
+  const P = c.P, shA = c.shA, shZ = c.shZ;
+  const manoR = P(shA + Math.sin(pose.armR + .18) * .95, .42, shZ - .03 - Math.cos(pose.armR + .18) * .95);
+  const manoL = P(shA + Math.sin(pose.armL + .2) * .9, -.43, shZ - .03 - Math.cos(pose.armL + .2) * .9);
+  for (const m of [manoR, manoL]) sphere(m[0], m[1], m[2], .17 * (pose.scale || 1), colGuante, 'solid');
+  // cabezal negro con la cara al frente
+  sphere(c.head[0] - c.fx * .03, c.head[1] - c.fy * .03, c.head[2] + .03, .27 * (pose.scale || 1), C.cabezal, 'solid');
+  return { manoR, manoL, c };
+}
+function boxeador(o, t, golpe, colGuante, pal) {
+  const g = golpe(t);
+  const pose = { scale: 1.02, bulk: o.bulk, stance: .32, z: ALTO, lean: .12 + g.lean, crouch: .15,
+    armR: g.r != null ? g.r : 2.2 + Math.sin(t * 6 + o.ph) * .08, armL: g.l != null ? g.l : 2.35 + Math.sin(t * 5 + o.ph) * .08 };
+  figure(o.x, o.y, o.yaw, pose, pal, dynamicAdd);
+  return guantes(o, pose, colGuante);
+}
+// el que cae: queda bocarriba con los brazos abiertos, como en la toma de arriba
+function acostado(x, y, yaw, pal, colGuante, k) {
+  const fx = Math.cos(yaw), fy = Math.sin(yaw), sx = -fy, sy = fx, z = ALTO + .2;
+  const P = (a, b, h = 0) => [x + fx * a + sx * b, y + fy * a + sy * b, z + h];
+  const bone = (a, b, r0, r1, col) => dynamicAdd(a, b, r0, r1, () => col);
+  bone(P(0, 0), P(-.95 * k, 0), .32, .3, pal.shirt);
+  for (const s of [-1, 1]) {
+    bone(P(0, s * .15), P(.55, s * .3), .17, .13, pal.legs); bone(P(.55, s * .3), P(1.05, s * .42), .13, .1, pal.legs);
+    bone(P(-.85 * k, s * .3), P(-.6 * k, s * 1.05 * k), .11, .09, pal.skin);
+    sphere(...P(-.55 * k, s * 1.2 * k, .05), .17, colGuante, 'solid');
+  }
+  sphere(...P(-1.25 * k, 0, .05), .27, C.cabezal, 'solid');
+}
+
+// guion de 9 s: se estudian (jabs), se amarran, el de guantes rojos conecta una derecha y el de dorados cae
+const T_GOLPE = 5.2, T_CAE = 5.6;
+const ROJO = { x: -1.2, y: -.4, ph: 0, bulk: 1.05 }, DORADO = { x: 1.2, y: .4, ph: 2, bulk: 1.15 };
+function posiciones(t) {
+  // giran despacio el uno alrededor del otro hasta el golpe
+  const a = Math.min(t, T_GOLPE) * .35 - .3, d = 1.25 - (t > 3 && t < 3.8 ? .55 * Math.sin((t - 3) / .8 * Math.PI) : 0);
+  const cx = Math.sin(t * .4) * .3, cy = Math.cos(t * .5) * .25;
+  const r = { x: cx - Math.cos(a) * d, y: cy - Math.sin(a) * d }, o = { x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d };
+  return { r, o, yawR: Math.atan2(o.y - r.y, o.x - r.x), yawO: Math.atan2(r.y - o.y, r.x - o.x) };
+}
+const jab = (t, t0, dur = .25) => t > t0 && t < t0 + dur ? Math.sin((t - t0) / dur * Math.PI) : 0;
+function golpesRojo(t) {
+  const j = jab(t, 1.1) + jab(t, 2.4) + jab(t, 4.1, .2), dere = jab(t, T_GOLPE - .15, .4);
+  if (t > T_CAE + .6) return { r: 2.9, l: 2.9, lean: -.08 }; // celebra con los guantes arriba
+  return { l: j ? 2.35 - j * .85 : null, r: dere ? 2.2 - dere * .7 : null, lean: dere * .18 };
+}
+function golpesDorado(t) {
+  const j = jab(t, 1.6) + jab(t, 3.4, .3) + jab(t, 4.6);
+  const recibe = t > T_GOLPE && t < T_CAE ? (t - T_GOLPE) / (T_CAE - T_GOLPE) : 0;
+  return { l: j ? 2.35 - j * .85 : null, r: recibe ? 2.2 + recibe * .6 : null, lean: -recibe * .9 };
+}
+function arbitro(t, ps) {
+  const cae = t > T_CAE;
+  const x = cae ? ps.o.x + .8 : (ps.r.x + ps.o.x) / 2 + Math.sin(t * .7) * .4 + 1.3, y = cae ? ps.o.y + 1.1 : (ps.r.y + ps.o.y) / 2 + 1.6;
+  const cuenta = cae ? Math.floor((t - T_CAE - .3) / .7) : -1, brazo = cae ? (cuenta % 2 ? 2.8 : 1.4) : .3;
+  persona({ x, y, yaw: Math.atan2(ps.o.y - y, ps.o.x - x), z: ALTO, sentado: false, alto: 1.02, bulk: 1.05, piel: [214, 170, 140], pelo: [40, 32, 30],
+    pantalon: [24, 24, 28], ropa: { tipo: 'chaqueta', c1: C.arbitro }, gesto: cae ? 'señalar' : 'quieto', ph: 4, vel: 1,
+    inclinar: cae ? .35 : 0 }, t);
+  if (cae && brazo > 2) { const p = [x, y, ALTO + 2.6]; sphere(p[0], p[1], p[2], .08, [214, 170, 140], 'solid'); }
+}
+// flashes de celulares y cámaras en la penumbra
+function flashes(t) {
+  for (let k = 0; k < 10; k++) {
+    if (hash(Math.floor(t * 6), k) > .22) continue;
+    const a = hash(k, 2) * 6.283, r = 5.4 + hash(k, 3) * .8;
+    plot(Math.cos(a) * r, Math.sin(a) * r, 1.2 + hash(k, 4) * .5, rgb(255, 255, 250));
+  }
+}
+
+function bake() {
+  zb.fill(-1e9); pix.fill(rgb(255, 255, 255));
+  for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const g = unproject(ix + .5, iy + .5), i = iy * W + ix, c = groundColor(g.x, g.y, ix, iy);
+    if (!c) continue;
+    pix[i] = c; ground[i] = 1; zb[i] = (g.x + g.y) / R2 * COS;
+  }
+  groundZ.set(zb);
+  dibujarMalla(RING_M, null, { sombra: true });
+  dibujarMalla(MESA, colocar(MESA, 0, 5.4, 0), { sombra: true });
+  bakeOcclusion(); staticShadow.set(shadowMask); applyShadows(groundZ);
+  bakedPix.set(pix); bakedZ.set(zb);
+}
+const S_ = { t: 0 };
+const PAL_ROJO = { shirt: C.plata, stripe: [176, 182, 196], legs: C.plata, hair: C.cabezal, skin: C.piel };
+const PAL_DORADO = { shirt: C.piel, stripe: C.piel, legs: C.camuflado, hair: C.cabezal, skin: C.piel };
+function draw() {
+  const t = S_.t;
+  pix.set(bakedPix); zb.set(bakedZ);
+  const ps = posiciones(t);
+  boxeador({ ...ROJO, ...ps.r, yaw: ps.yawR }, t, golpesRojo, C.rojo, PAL_ROJO);
+  if (t < T_CAE) boxeador({ ...DORADO, ...ps.o, yaw: ps.yawO }, t, golpesDorado, C.dorado, PAL_DORADO);
+  else acostado(ps.o.x + Math.cos(ps.yawO) * -.3, ps.o.y + Math.sin(ps.yawO) * -.3, ps.yawO + Math.PI, PAL_DORADO, C.dorado, Math.min(1, (t - T_CAE) / .25));
+  // el impacto: un destello blanco de 3 cuadros
+  if (t > T_GOLPE && t < T_GOLPE + .1) for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; plot(ps.o.x + Math.cos(a) * .35, ps.o.y + Math.sin(a) * .35, ALTO + 2.0 + Math.sin(a) * .3, rgb(255, 250, 220)); }
+  arbitro(t, ps);
+  for (const o of PUBLICO) persona(o, t);
+  for (const o of JUECES) persona(o, t);
+  flashes(t);
+  flushShadows(); applyShadows(bakedZ); shadeEdges();
+  ctx.putImageData(image, 0, 0);
+}
+/* ---------- versión jugable ----------
+   Tú eres el de guantes rojos. Clic a la izquierda o a la derecha del rival (o ← →) para tirar el golpe a ese lado.
+   El rival sube la guardia de un lado: si le pegas ahí, lo bloquea y te contragolpea. Pégale donde tiene el guante abajo.
+   Cada tanto él amaga (echa el brazo atrás): ese es el momento, tiene la guardia abierta; si no le pegas a tiempo, te pega él.
+   Gana el primero que conecte 4. */
+const RIVAL_X = 1.0, RIVAL_Y = .25, YO_X = -1.0, YO_Y = -.25;
+const J = {};
+function reiniciarJuego() {
+  Object.assign(J, { t: 0, tuyos: 0, suyos: 0, guardia: 'izq', proxGuardia: 1.2, ataque: null, proxAtaque: 2.4, golpe: null, golpeRival: null,
+    flashT: -9, flashEn: null, fin: null, tFin: 0, mensaje: 'Pégale donde NO tiene el guante arriba', tMsj: 0 });
+}
+reiniciarJuego();
+// qué brazo de cada boxeador queda a la izquierda de la pantalla (depende de hacia dónde mira)
+function ladoEnPantalla(x, y, yaw) {
+  const sx = -Math.sin(yaw), sy = Math.cos(yaw), r = project(x + sx * .42, y + sy * .42, 0).sx, l = project(x - sx * .42, y - sy * .42, 0).sx;
+  return r < l ? { izq: 'r', der: 'l' } : { izq: 'l', der: 'r' };
+}
+const yawYo = Math.atan2(RIVAL_Y - YO_Y, RIVAL_X - YO_X), yawRival = yawYo + Math.PI;
+const LADO_YO = ladoEnPantalla(YO_X, YO_Y, yawYo), LADO_RIVAL = ladoEnPantalla(RIVAL_X, RIVAL_Y, yawRival);
+const mensaje = (m) => { J.mensaje = m; J.tMsj = J.t; };
+function tirarGolpe(lado) {
+  if (J.fin || (J.golpe && J.t - J.golpe.t0 < .38)) return;
+  J.golpe = { lado, t0: J.t, resuelto: false };
+}
+function pasoJuego(dt) {
+  J.t += dt;
+  const t = J.t;
+  if (J.fin) return;
+  // el rival cambia la guardia de lado cada tanto
+  if (!J.ataque && t > J.proxGuardia) { J.guardia = Math.random() < .5 ? 'izq' : 'der'; J.proxGuardia = t + .9 + Math.random() * 1.3; }
+  // amago y golpe del rival
+  if (!J.ataque && t > J.proxAtaque) J.ataque = { lado: Math.random() < .5 ? 'izq' : 'der', t0: t };
+  if (J.ataque && t - J.ataque.t0 > .65) {
+    J.suyos++; J.golpeRival = { t0: t, lado: J.ataque.lado }; J.flashT = t; J.flashEn = 'yo';
+    mensaje('¡Te conectó! Cuando amague, pégale rápido'); J.ataque = null; J.proxAtaque = t + 1.4 + Math.random() * 1.4;
+  }
+  // tu golpe se resuelve a la mitad del recorrido
+  if (J.golpe && !J.golpe.resuelto && t - J.golpe.t0 > .12) {
+    J.golpe.resuelto = true;
+    const abierto = J.ataque || J.golpe.lado !== J.guardia;
+    if (abierto) {
+      J.tuyos++; J.flashT = t; J.flashEn = 'rival';
+      mensaje(J.ataque ? '¡Contragolpe en el amago!' : '¡Conectaste!');
+      J.ataque = null; J.proxAtaque = Math.max(J.proxAtaque, t + 1.1);
+    } else {
+      J.suyos++; J.golpeRival = { t0: t, lado: J.golpe.lado === 'izq' ? 'der' : 'izq' }; J.flashT = t; J.flashEn = 'yo';
+      mensaje('Bloqueado… y te devolvió el golpe');
+    }
+  }
+  if (J.tuyos >= 4) { J.fin = 'gana'; J.tFin = t; mensaje('¡GANASTE! · clic o R para la revancha'); }
+  else if (J.suyos >= 4) { J.fin = 'pierde'; J.tFin = t; mensaje('Perdiste · clic o R para la revancha'); }
+}
+function poseJuego(quien) {
+  const t = J.t, lados = quien === 'yo' ? LADO_YO : LADO_RIVAL, pose = { lean: 0 };
+  const guardiaAlta = 2.65, guardiaBaja = 1.75, estirado = 1.5;
+  if (quien === 'rival') {
+    // guante arriba del lado que cubre; el otro abajo (ese es el lado abierto)
+    pose[lados[J.guardia]] = guardiaAlta; pose[lados[J.guardia === 'izq' ? 'der' : 'izq']] = guardiaBaja;
+    if (J.ataque) { const q = (t - J.ataque.t0) / .65; pose[lados[J.ataque.lado]] = 2.2 + q * .9; pose.lean = -q * .15; } // amago: echa el brazo atrás
+    if (J.golpeRival && t - J.golpeRival.t0 < .22) pose[lados[J.golpeRival.lado]] = estirado, pose.lean = .2;
+    if (J.flashEn === 'rival' && t - J.flashT < .3) pose.lean = -.35;
+  } else {
+    pose.r = 2.25; pose.l = 2.25;
+    if (J.golpe && t - J.golpe.t0 < .3) { const q = Math.sin(Math.min(1, (t - J.golpe.t0) / .3) * Math.PI); pose[lados[J.golpe.lado]] = 2.25 - q * .75; pose.lean = q * .18; }
+    if (J.flashEn === 'yo' && t - J.flashT < .3) pose.lean = -.35;
+  }
+  return () => ({ r: pose.r, l: pose.l, lean: pose.lean });
+}
+function dibujarJuego() {
+  const t = J.t;
+  pix.set(bakedPix); zb.set(bakedZ);
+  const yo = { ...ROJO, x: YO_X + Math.sin(t * 1.3) * .08, y: YO_Y, yaw: yawYo }, rival = { ...DORADO, x: RIVAL_X + Math.sin(t * 1.1 + 1) * .08, y: RIVAL_Y, yaw: yawRival };
+  const caido = J.fin && t - J.tFin > .25;
+  if (caido && J.fin === 'pierde') acostado(yo.x - .3, yo.y, yawYo + Math.PI, PAL_ROJO, C.rojo, Math.min(1, (t - J.tFin - .25) / .25));
+  else boxeador(yo, t, poseJuego('yo'), C.rojo, PAL_ROJO);
+  if (caido && J.fin === 'gana') acostado(rival.x + .3, rival.y, yawRival + Math.PI, PAL_DORADO, C.dorado, Math.min(1, (t - J.tFin - .25) / .25));
+  else boxeador(rival, t, poseJuego('rival'), C.dorado, PAL_DORADO);
+  // destello donde entró el golpe, y una flecha sobre el rival cuando amaga
+  if (t - J.flashT < .1) { const o = J.flashEn === 'rival' ? rival : yo; for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; plot(o.x + Math.cos(a) * .35, o.y + Math.sin(a) * .35, ALTO + 2.0 + Math.sin(a) * .3, rgb(255, 250, 220)); } }
+  const ref = { x: .3, y: 1.8, yaw: -Math.PI / 2, z: ALTO, alto: 1.02, bulk: 1.05, piel: [214, 170, 140], pelo: [40, 32, 30], pantalon: [24, 24, 28], ropa: { tipo: 'chaqueta', c1: C.arbitro }, gesto: J.fin ? 'señalar' : 'quieto', ph: 4 };
+  persona(ref, t);
+  for (const o of PUBLICO) persona({ ...o, gesto: J.fin ? 'aplaudir' : o.gesto }, t);
+  for (const o of JUECES) persona(o, t);
+  flashes(t);
+  flushShadows(); applyShadows(bakedZ); shadeEdges();
+  if (J.ataque) { const p = project(rival.x, rival.y, ALTO + 2.9); drawArrow(p.sx, p.sy, t); }
+  ctx.putImageData(image, 0, 0);
+}
+const juego = {
+  titulo: 'Stream Fighters: round 1',
+  ayuda: 'Clic a la izquierda o a la derecha del rival (o ← →). Pégale donde tiene el guante abajo. Cuando amague (flecha), pégale ya.',
+  iniciar() { reiniciarJuego(); dibujarJuego(); },
+  paso(dt) { pasoJuego(dt); dibujarJuego(); },
+  // x, y en píxeles del lienzo
+  clic(x) {
+    if (J.fin) { if (J.t - J.tFin > .8) reiniciarJuego(); return; }
+    tirarGolpe(x < project(RIVAL_X, RIVAL_Y, ALTO + 1.6).sx ? 'izq' : 'der');
+  },
+  tecla(k) { if (k === 'ArrowLeft' || k === 'a') tirarGolpe('izq'); if (k === 'ArrowRight' || k === 'd') tirarGolpe('der'); if (k === 'r' || k === 'R') reiniciarJuego(); },
+  hud() { return { izquierda: `TÚ  ${'●'.repeat(J.tuyos)}${'○'.repeat(Math.max(0, 4 - J.tuyos))}`, derecha: `${'●'.repeat(J.suyos)}${'○'.repeat(Math.max(0, 4 - J.suyos))}  RIVAL`, mensaje: J.mensaje, fin: J.fin }; },
+};
+
+bake();
+window.__escena = { step(dt) { S_.t += dt; draw(); }, ver(t) { S_.t = t; draw(); }, S: S_, EVENTOS, DUR, FPS_V, BPS, pix, W, H, paleta: C, mallas: { ring: RING_M }, juego };
+
+</script>
+<script>arrancarJuego();</script>
+</body>
+</html>

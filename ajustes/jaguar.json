@@ -1,0 +1,36 @@
+{
+  "w": 360,
+  "h": 640,
+  "s": 16,
+  "originY": 50,
+  "shadowX": 0.9,
+  "shadowY": -0.12,
+  "dither": 0.7,
+  "suave": 1,
+  "motor": "nuestro",
+  "modoColor": "color",
+  "fps": 30,
+  "dur": 6,
+  "entrada": {
+    "tipo": "ninguno",
+    "dur": 1
+  },
+  "salida": {
+    "tipo": "ninguno",
+    "dur": 1
+  },
+  "fondoEfecto": "blanco",
+  "paleta": {},
+  "rotulos": {
+    "cierre": "esto no está dibujado: es código",
+    "color": "oscuro",
+    "escala": 1,
+    "plantilla": "arriba",
+    "gancho": "Una carroza de nueve metros, hecha solo con código",
+    "dato": "Carnaval de Negros y Blancos · Pasto, 2026",
+    "final": {
+      "texto": "",
+      "dur": 2.5
+    }
+  }
+}

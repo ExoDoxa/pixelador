@@ -1,0 +1,15 @@
+[package]
+name = "nucleo_pixeles"
+version = "0.1.0"
+edition = "2021"
+description = "Núcleo del motor de Bogotá en píxeles: los bucles por píxel (triángulos, sombras, esferas) en WebAssembly"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

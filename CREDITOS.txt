@@ -1,0 +1,8 @@
+Bogotá en píxeles — créditos
+
+Motor de render (engine.js): basado en Pixel Plays de Amir Mushich, licencia MIT
+(ver LICENSE-pixel-plays.txt). https://github.com/amirmushichge/pixel-plays
+Concepto original de Pixel Plays: abhi. Referencia de estilo citada por ellos: shawn. ("Small plays").
+No se usa su música (generada con Suno, sin licencia de reutilización).
+
+Escenas, física del tejo, sonidos sintetizados y cambios al motor: propios.

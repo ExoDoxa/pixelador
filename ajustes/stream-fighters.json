@@ -1,0 +1,45 @@
+{
+  "w": 360,
+  "h": 280,
+  "s": 10,
+  "originY": 10,
+  "shadowX": 0.6,
+  "shadowY": -0.1,
+  "dither": 0.7,
+  "suave": 1,
+  "motor": "nuestro",
+  "modoColor": "color",
+  "fps": 30,
+  "dur": 9,
+  "entrada": {
+    "tipo": "diamante",
+    "dur": 0.8
+  },
+  "salida": {
+    "tipo": "tramado",
+    "dur": 0.8
+  },
+  "fondoEfecto": "blanco",
+  "paleta": {},
+  "rotulos": {
+    "cierre": "esto no está dibujado: es código",
+    "color": "oscuro",
+    "escala": 1,
+    "plantilla": "arriba",
+    "gancho": "El round 1, pero en píxeles",
+    "dato": "JH de la Cruz vs La Piquiña · Stream Fighters 5",
+    "final": {
+      "texto": "¿Le ganas? Juega en la bio",
+      "dur": 2.5
+    }
+  },
+  "titulo": "JH de la Cruz vs La Piquiña",
+  "subtitulo": "Stream Fighters 5 · Westcol · round 1",
+  "musica": "ninguna",
+  "campanas": [
+    0.4
+  ],
+  "golpes": [
+    5.2
+  ]
+}

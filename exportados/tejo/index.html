@@ -1,0 +1,1848 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tejo · hecho con la calma de quien procrastina</title>
+<!-- Hecho con Pixelador (EXODOXA). Motor basado en Pixel Plays de Amir Mushich (MIT), modificado. Todo es código: no hay imágenes. -->
+<style>
+  /* el diorama sobre su fondo y unas pocas letras alrededor; los colores llegan de la paleta (paletas.js) */
+  :root { --fondo: #fff; --tinta: #1c1b19; --gris: #8b877f; }
+  html, body { height: 100%; margin: 0; background: var(--fondo); color: var(--tinta); font: 13px/1.35 "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; overflow: hidden; user-select: none; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; cursor: crosshair; touch-action: none; }
+  canvas { display: block; image-rendering: pixelated; }
+  .hud { position: fixed; left: 16px; right: 16px; display: flex; justify-content: space-between; gap: 12px; pointer-events: none; color: var(--gris); }
+  #arriba { top: 14px; } #abajo { bottom: 14px; align-items: flex-end; }
+  b { color: var(--tinta); font-weight: 600; }
+  #mensaje { position: fixed; left: 0; right: 0; bottom: 44px; text-align: center; color: var(--tinta); pointer-events: none; }
+  /* la pista del juego: texto normal pegado al diorama, que entra con un saltito */
+  #mensaje.pista:not(:empty) span { display: inline-block; animation: entra .28s cubic-bezier(.2, 1.4, .4, 1); }
+  @keyframes entra { from { transform: translateY(6px); opacity: 0; } }
+  #ayuda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; max-width: 62ch; }
+  .tecla { display: inline-flex; align-items: center; gap: 7px; padding: 0; margin: 0; color: var(--gris); }
+  .tecla kbd { font: inherit; font-weight: 700; color: var(--tinta); min-width: 22px; height: 22px; display: inline-grid; place-items: center; padding: 0 5px; border: 1.5px solid var(--tinta); border-bottom-width: 3px; border-radius: 4px; background: var(--fondo); transition: transform .08s, border-bottom-width .08s; }
+  .tecla:hover kbd, .tecla:active kbd { transform: translateY(1px); border-bottom-width: 2px; }
+  .tecla:focus-visible { outline: 2px solid var(--tinta); outline-offset: 4px; }
+  @media (prefers-reduced-motion: reduce) { #mensaje.pista span { animation: none; } .tecla kbd { transition: none; } }
+  @media (max-width: 560px) { #abajo { flex-direction: column; align-items: flex-start; gap: 8px; } }
+  #mensaje.fin { font-weight: 700; } #mensaje.fin.perdio { bottom: 44%; white-space: pre-line; font-size: 1.15em; line-height: 1.5; } #mensaje.fin.gana { color: #b8860b; }
+  button { pointer-events: auto; font: inherit; color: var(--gris); background: none; border: 0; padding: 10px; margin: -10px; cursor: pointer; }
+  button:hover { color: var(--tinta); }
+  #error { position: fixed; left: 16px; right: 16px; top: 40px; color: #b3261e; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<div id="stage"><canvas id="c"></canvas></div>
+<div class="hud" id="arriba"><div id="titulo"><b>Cargando…</b></div><div id="marcador"></div></div>
+<div id="mensaje"></div>
+<div class="hud" id="abajo"><div id="ayuda"></div><div><button id="vistaBtn" type="button" title="tecla V">vista</button> &nbsp; <button id="colorBtn" type="button" title="tecla C">color</button> &nbsp; <button id="tamano" type="button">tamaño: pantalla</button> &nbsp; esto no está dibujado: es código</div></div>
+<div id="error"></div>
+<script>
+'use strict';
+// Página del juego: cambiar la vista (lado de la cámara) y la paleta sin salir del juego.
+// Los valores van en la dirección (?giro=2&gama=noche), así un enlace puede abrir el juego ya en una vista.
+// También sirven  ?espejo=1  ?elev=60  ?fondo=ff0066
+function pixeladorDesdeURL(scene) {
+  const q = new URLSearchParams(location.search);
+  for (const k of ['giro', 'espejo', 'elev']) if (q.has(k) && !isNaN(+q.get(k))) scene[k] = +q.get(k);
+  if (/^\w+$/.test(q.get('gama') || '')) scene.gama = q.get('gama');
+  if (/^#?[\da-f]{6}$/i.test(q.get('fondo') || '')) scene.fondo = '#' + q.get('fondo').replace('#', '');
+  return scene;
+}
+(() => {
+  const ir = (k, v) => { const q = new URLSearchParams(location.search); q.set(k, v); location.search = q.toString(); };
+  const sc = () => window.PP_SCENE || {};
+  const vista = () => ir('giro', ((+sc().giro || 0) + 1) % 4);
+  const color = () => {
+    const nombres = Object.keys(window.PIXELADOR_GAMAS || { original: 1 });
+    ir('gama', nombres[(nombres.indexOf(sc().gama || 'original') + 1) % nombres.length]);
+  };
+  const b = id => document.getElementById(id);
+  if (b('vistaBtn')) b('vistaBtn').addEventListener('click', e => { e.stopPropagation(); vista(); });
+  if (b('colorBtn')) b('colorBtn').addEventListener('click', e => { e.stopPropagation(); color(); });
+  addEventListener('keydown', e => { if (e.key === 'v' || e.key === 'V') vista(); if (e.key === 'c' || e.key === 'C') color(); });
+})();
+
+</script>
+<script>window.__jugando = true; window.PP_SCENE = {"w":360,"h":640,"s":15,"originY":0,"shadowX":1.3,"shadowY":-0.12,"titulo":"Tejo","subtitulo":"Bogotá, 2.600 m · el deporte nacional","musica":"ninguna","escalaSalida":4,"rotulos":{"cierre":"esto no está dibujado: es código","color":"oscuro","escala":1,"plantilla":"arriba","gancho":"En Colombia el deporte nacional se juega con pólvora","dato":"Tejo · Bogotá, 2.600 m","final":{"texto":"juega en el link de la bio","dur":2.5}},"entrada":null,"salida":null}; window.PP_MODELOS = {}; pixeladorDesdeURL(window.PP_SCENE);</script>
+<script>
+'use strict';
+// Paletas del Pixelador: todos los colores globales del motor viven aquí, en un solo archivo.
+// Se carga ANTES de engine.js. Una escena elige una con  gama: 'noche'  (en sus ajustes o en el editor).
+//
+// Cada paleta puede definir (lo que falte se toma de 'original'):
+//   fondo    color detrás del diorama                      [r, g, b]
+//   tinta    letras y contornos de la interfaz              [r, g, b]
+//   gris     texto secundario de la interfaz                [r, g, b]
+//   senal    flechas y avisos dentro del juego              [r, g, b]
+//   papel    halo blanco alrededor de las señales           [r, g, b]
+//   frio     hacia dónde se van las sombras de cada rampa   [r, g, b]
+//   calido   hacia dónde se van las luces de cada rampa     [r, g, b]
+//   sombra   cuánto oscurece una sombra (multiplica r, g, b)   [kr, kg, kb]
+//   sombra2  sombra de contacto, más fuerte                     [kr, kg, kb]
+//   borde    oscurecido de la silueta contra el suelo           [kr, kg, kb]
+//   tintas   opcional: impresión a pocas tintas. El diorama se reduce a estos colores,
+//            de la más oscura a la más clara, con tramado Bayer. El fondo no se toca.
+//
+// Para crear una nueva: copia un bloque, cámbiale el nombre y los números. El editor la muestra sola.
+window.PIXELADOR_GAMAS = {
+  // la de siempre: papel blanco, sombras que viran a violeta y luces cálidas
+  original: {
+    nombre: 'Original',
+    fondo: [255, 255, 255], tinta: [28, 27, 25], gris: [139, 135, 127], senal: [255, 214, 10], papel: [255, 255, 255],
+    frio: [46, 38, 84], calido: [255, 232, 180],
+    sombra: [.54, .52, .72], sombra2: [.36, .34, .56], borde: [.68, .66, .76],
+  },
+  // fondo negro: el diorama flota como una vitrina de noche; las sombras se van a azul profundo
+  noche: {
+    nombre: 'Noche',
+    fondo: [14, 14, 16], tinta: [236, 230, 214], gris: [120, 116, 108], senal: [255, 196, 0], papel: [14, 14, 16],
+    frio: [18, 26, 70], calido: [255, 214, 150],
+    sombra: [.42, .44, .66], sombra2: [.26, .28, .46], borde: [.58, .58, .7],
+  },
+  // tres tintas de panela sobre papel crudo: impresión de bodega, de bulto de mercado
+  panela: {
+    nombre: 'Panela',
+    fondo: [246, 238, 222], tinta: [58, 30, 16], gris: [150, 118, 88], senal: [214, 92, 20], papel: [246, 238, 222],
+    frio: [70, 40, 30], calido: [255, 220, 160],
+    tintas: [[52, 26, 14], [122, 62, 28], [196, 128, 52], [236, 204, 150], [250, 244, 230]],
+  },
+  // risografía de dos tintas, azul y rosado fluorescente, sobre papel
+  riso: {
+    nombre: 'Riso',
+    fondo: [247, 245, 240], tinta: [26, 32, 92], gris: [120, 124, 160], senal: [255, 72, 176], papel: [247, 245, 240],
+    frio: [20, 30, 110], calido: [255, 200, 220],
+    tintas: [[26, 32, 92], [0, 92, 186], [255, 72, 176], [255, 196, 226], [250, 248, 244]],
+  },
+  // fósforo verde sobre negro, como la terminal de exodoxa.xyz
+  terminal: {
+    nombre: 'Terminal',
+    fondo: [6, 10, 7], tinta: [150, 255, 170], gris: [60, 130, 80], senal: [210, 255, 120], papel: [6, 10, 7],
+    frio: [0, 30, 10], calido: [200, 255, 200],
+    tintas: [[8, 20, 12], [18, 70, 36], [40, 140, 70], [110, 220, 130], [210, 255, 215]],
+  },
+};
+
+</script>
+<script>
+'use strict';
+// Pixelador: motor de dioramas en píxeles. Cámara ortográfica, búfer de profundidad, rampas, sombras, bordes y viento.
+// Una escena pone window.PP_SCENE antes de cargar este archivo y dibuja con estas funciones globales.
+// Basado en Pixel Plays de Amir Mushich (MIT, ver LICENSE-pixel-plays.txt).
+// Cambios propios: lienzo configurable (vertical), figuras con volumen (ruana), sombrero, desvanecido tramado (fadeCut),
+// núcleo en Rust, mallas, y la cámara y el color abiertos:
+//   giro: 0..3   cuartos de vuelta alrededor del diorama (verlo desde cada esquina)
+//   espejo: 1    cambia de mano la vista (el lado izquierdo pasa a la derecha)
+//   elev: 30     altura de la cámara en grados (10 = a ras del piso, 30 = la de siempre, 75 = casi desde arriba)
+//   gama: 'noche'  paleta de paletas.js     fondo: '#101010'  cualquier color de fondo
+const SCENE = window.PP_SCENE || {};
+const W = SCENE.w || 360, H = SCENE.h || 280, S = SCENE.s || 10;
+let fadeCut = 0; // 0..1: fracción de píxeles que una esfera deja sin dibujar (humo que se va)
+const ELEV = Math.max(8, Math.min(82, SCENE.elev == null ? 30 : +SCENE.elev)) * Math.PI / 180;
+const SIN = Math.sin(ELEV), COS = Math.cos(ELEV), R2 = Math.SQRT2;
+const GIRO = ((Math.round(+SCENE.giro || 0) % 4) + 4) % 4, VISTA_ESPEJO = !!+SCENE.espejo;
+// de coordenadas del mundo a coordenadas de la cámara (y de vuelta): solo cuartos de vuelta y un espejo,
+// así las cajas siguen alineadas con los ejes y se ven siempre tres caras
+function girar(x, y) {
+  let a = x, b = y;
+  if (GIRO === 1) { a = y; b = -x; } else if (GIRO === 2) { a = -x; b = -y; } else if (GIRO === 3) { a = -y; b = x; }
+  return VISTA_ESPEJO ? [b, a] : [a, b];
+}
+function desgirar(a, b) {
+  if (VISTA_ESPEJO) { const t = a; a = b; b = t; }
+  if (GIRO === 1) return [-b, a];
+  if (GIRO === 2) return [-a, -b];
+  if (GIRO === 3) return [b, -a];
+  return [a, b];
+}
+// paleta: paletas.js (si no se cargó, la original)
+const GAMAS = window.PIXELADOR_GAMAS || {};
+const GAMA = Object.assign({
+  fondo: [255, 255, 255], tinta: [28, 27, 25], gris: [139, 135, 127], senal: [255, 214, 10], papel: [255, 255, 255],
+  frio: [46, 38, 84], calido: [255, 232, 180], sombra: [.54, .52, .72], sombra2: [.36, .34, .56], borde: [.68, .66, .76],
+}, GAMAS.original || {}, GAMAS[SCENE.gama] || {});
+const deHex = h => { const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(String(h || '')); return m ? [1, 2, 3].map(k => parseInt(m[k], 16)) : null; };
+const FONDO_C = deHex(SCENE.fondo) || GAMA.fondo;
+// la página que muestra el juego toma los mismos colores
+if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
+  const css = c => `rgb(${c[0]}, ${c[1]}, ${c[2]})`, st = document.documentElement.style;
+  st.setProperty('--fondo', css(FONDO_C)); st.setProperty('--tinta', css(GAMA.tinta)); st.setProperty('--gris', css(GAMA.gris));
+}
+const OX = W / 2, OY = H / 2 + (SCENE.originY || 0);
+const DITHER = SCENE.dither == null ? .7 : SCENE.dither; // fuerza del tramado Bayer (0 = bandas limpias)
+const SHADOW_X = SCENE.shadowX == null ? 1.3 : SCENE.shadowX, SHADOW_Y = SCENE.shadowY == null ? -.12 : SCENE.shadowY;
+const canvas = document.getElementById('c');
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
+const image = ctx.createImageData(W, H);
+// núcleo en Rust (motor-rust/, compilado a WebAssembly): si el anfitrión lo cargó en PP_WASM, los búferes de color,
+// profundidad y sombra viven en su memoria y los bucles por píxel corren allá. Si no, todo sigue en JavaScript.
+const WASM = window.PP_WASM || null;
+if (WASM) WASM.iniciar(W, H);
+const pix = WASM ? new Uint32Array(WASM.memory.buffer, WASM.ptr_pix(), W * H) : new Uint32Array(image.data.buffer);
+const zb = WASM ? new Float32Array(WASM.memory.buffer, WASM.ptr_zb(), W * H) : new Float32Array(W * H);
+const RAMPA_W = WASM ? new Uint32Array(WASM.memory.buffer, WASM.ptr_rampa(), 5) : null;
+{ // antes de mostrar: impresión a pocas tintas (si la paleta la pide) y, con Rust, copiar el cuadro al lienzo
+  const poner = ctx.putImageData.bind(ctx), bytes = WASM ? new Uint8Array(pix.buffer, pix.byteOffset, pix.byteLength) : null;
+  ctx.putImageData = (img, x, y) => {
+    if (img === image) { if (TINTAS) imprimirTintas(); if (bytes) image.data.set(bytes); }
+    poner(img, x, y);
+  };
+}
+const bakedPix = new Uint32Array(W * H);
+const bakedZ = new Float32Array(W * H);
+const ground = new Uint8Array(W * H);
+const shadowMask = WASM ? new Uint8Array(WASM.memory.buffer, WASM.ptr_sombra(), W * H) : new Uint8Array(W * H);
+const groundZ = new Float32Array(W * H);
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
+const COOL = GAMA.frio, WARM = GAMA.calido;
+const SHOE = [226, 222, 212], BARK = [92, 74, 60];
+const GRASS = [[34, 62, 50], [52, 88, 52], [82, 118, 54], [124, 146, 62], [168, 172, 76]];
+const GRADIENT_Y = COS / (S * SIN), EDGE = .28;
+
+const rgb = (r, g, b) => (255 << 24 | Math.min(255, b | 0) << 16 | Math.min(255, g | 0) << 8 | Math.min(255, r | 0)) >>> 0;
+const FONDO = rgb(...FONDO_C); // las escenas llenan el lienzo con este color: pix.fill(FONDO)
+const [SOM_R, SOM_G, SOM_B] = GAMA.sombra, [SOM2_R, SOM2_G, SOM2_B] = GAMA.sombra2, [BOR_R, BOR_G, BOR_B] = GAMA.borde;
+// impresión a pocas tintas: cada píxel del diorama va a la tinta de su brillo, con tramado. El fondo queda igual.
+const TINTAS = Array.isArray(GAMA.tintas) && GAMA.tintas.length > 1 ? GAMA.tintas.map(c => rgb(...c)) : null;
+function imprimirTintas() {
+  const n = TINTAS.length - 1;
+  for (let iy = 0, i = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++, i++) {
+    if (zb[i] < -1e8) continue;
+    const c = pix[i], l = ((c & 255) * .3 + (c >> 8 & 255) * .59 + (c >> 16 & 255) * .11) / 255;
+    pix[i] = TINTAS[Math.max(0, Math.min(n, Math.floor(l * n + BAYER[(iy & 3) * 4 + (ix & 3)])))];
+  }
+}
+// hue-shifted ramp: shadows drift to violet, lights drift to warm yellow
+// caché por valor (no por arreglo): una escena puede escribir [r, g, b] nuevo en cada cuadro sin recalcular
+const ramps = new Map();
+function rampOf(c) {
+  const key = (c[0] | 0) << 16 | (c[1] | 0) << 8 | (c[2] | 0);
+  let ramp = ramps.get(key);
+  if (ramp) return ramp;
+  const mix = (m, tint, k) => rgb(lerp(c[0] * m, tint[0], k), lerp(c[1] * m, tint[1], k), lerp(c[2] * m, tint[2], k));
+  ramp = [mix(.4, COOL, .34), mix(.62, COOL, .18), mix(.84, COOL, .05), mix(1, WARM, 0), mix(1.1, WARM, .22)];
+  ramps.set(key, ramp);
+  return ramp;
+}
+const bayerAt = (ix, iy) => BAYER[(iy & 3) * 4 + (ix & 3)];
+function tint(i, r, g, b) {
+  const c = pix[i];
+  pix[i] = rgb((c & 255) * r, (c >> 8 & 255) * g, (c >> 16 & 255) * b);
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => t * t * (3 - 2 * t);
+function hash(x, y) {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function noise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = ease(x - ix), fy = ease(y - iy);
+  return lerp(lerp(hash(ix, iy), hash(ix + 1, iy), fx), lerp(hash(ix, iy + 1), hash(ix + 1, iy + 1), fx), fy);
+}
+// a, b: coordenadas ya giradas (las de la cámara)
+function proyectarCam(a, b, z) {
+  const u = (a - b) / R2, v = (a + b) / R2;
+  return { sx: OX + u * S, sy: OY + (v * SIN - z * COS) * S, d: v * COS + z * SIN };
+}
+function project(x, y, z) {
+  const [a, b] = girar(x, y);
+  return proyectarCam(a, b, z);
+}
+function unproject(sx, sy) {
+  const u = (sx - OX) / S, v = (sy - OY) / (S * SIN);
+  const [x, y] = desgirar((u + v) / R2, (v - u) / R2);
+  return { x, y };
+}
+// profundidad del suelo (z = 0) en un punto del mundo: la usan las escenas al hornear el piso
+const profSuelo = (x, y) => project(x, y, 0).d;
+// dónde cae en el suelo la sombra de un punto: la luz sigue viniendo del mismo lado de la pantalla en cualquier giro
+function proyectarSombra(x, y, z) {
+  const [a, b] = girar(x, y);
+  return proyectarCam(a + SHADOW_X * z, b + SHADOW_Y * z, 0);
+}
+
+let capture = null; // when set, sphere() records pixels instead of drawing them
+function sphere(x, y, z, r, c, mode) {
+  const ramp = rampOf(c);
+  const p = project(x, y, z), rp = Math.max(r * S, .75);
+  if (WASM && !capture) { // el mismo cálculo, en el núcleo de Rust
+    RAMPA_W.set(ramp);
+    WASM.esfera(p.sx, p.sy, p.d, rp, r, mode === 'solid' ? 1 : mode === 'rough' ? 3 : mode === 'gloss' ? 4 : 0, fadeCut, DITHER);
+    return;
+  }
+  const y0 = Math.max(0, Math.floor(p.sy - rp)), y1 = Math.min(H - 1, Math.ceil(p.sy + rp));
+  const x0 = Math.max(0, Math.floor(p.sx - rp)), x1 = Math.min(W - 1, Math.ceil(p.sx + rp));
+  for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
+    const dx = (ix + .5 - p.sx) / rp, dy = (iy + .5 - p.sy) / rp, nn = dx * dx + dy * dy;
+    if (nn > 1) continue;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) continue;
+    const nz = Math.sqrt(1 - nn), d = p.d + r * nz, i = iy * W + ix;
+    if (d <= zb[i]) continue;
+    let l = clamp(-.55 * dx - .6 * dy + .58 * nz, 0, 1);
+    if (mode === 'rough') l += (hash(ix, iy) - .5) * .55;
+    if (dy > .35) l = Math.max(l, .12 + dy * .24); // warm light bouncing off the ground
+    if (capture) {
+      capture.push(ix, iy, d, ramp[clamp(Math.floor(l * 4.4 + .2 + (bayerAt(ix, iy) - .5) * DITHER), 0, 4)]);
+      continue;
+    }
+    zb[i] = d;
+    if (mode === 'gloss' && l > .9) { pix[i] = rgb(255, 250, 232); continue; }
+    // figures get flat bands with no dither, so they read as sharp shapes against the textured ground
+    if (mode === 'solid') { pix[i] = ramp[clamp(Math.floor(l * 4.4 + .2), 1, 4)]; continue; }
+    pix[i] = ramp[clamp(Math.floor(l * 4.4 + .2 + (bayerAt(ix, iy) - .5) * DITHER), 0, 4)];
+  }
+}
+function capsule(a, b, r0, r1, colorOf, mode) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const n = Math.max(1, Math.ceil(len / (Math.min(r0, r1) * .45)));
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, z = lerp(a[2], b[2], t);
+    sphere(lerp(a[0], b[0], t), lerp(a[1], b[1], t), z, lerp(r0, r1, t), colorOf(z), mode);
+  }
+}
+function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
+  const ramp = rampOf(c);
+  { // la caja se pasa a coordenadas de la cámara: así se pintan siempre las tres caras que se ven
+    const [a0, b0] = girar(x0, y0), [a1, b1] = girar(x1, y1);
+    x0 = Math.min(a0, a1); x1 = Math.max(a0, a1); y0 = Math.min(b0, b1); y1 = Math.max(b0, b1);
+  }
+  const paint = (x, y, z, base, grain) => {
+    const p = proyectarCam(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
+    const i = iy * W + ix;
+    if (p.d <= zb[i]) return;
+    zb[i] = p.d;
+    pix[i] = ramp[clamp(Math.floor(base + (grain - .5) * 1.3 + (bayerAt(ix, iy) - .5) * DITHER * .71), 0, 4)];
+  };
+  const step = .045, longX = x1 - x0 >= y1 - y0;
+  for (let a = x0; a <= x1; a += step) for (let b = y0; b <= y1; b += step) {
+    paint(a, b, z1, 3.4, longX ? noise(a * .8 + seed, b * 9) : noise(a * 9, b * .8 + seed));
+  }
+  for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, y1, b, 2.3, noise(a * .8 + seed, b * 9));
+  for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(x1, a, b, 1.2, noise(a * .8 + seed, b * 9));
+}
+function castShadow(x, y, z, r, strength = 1, dither = .4) {
+  const p = proyectarSombra(x, y, z);
+  const rx = r * S * 1.05, ry = rx * SIN + 1;
+  const y0 = Math.max(0, Math.floor(p.sy - ry)), y1 = Math.min(H - 1, Math.ceil(p.sy + ry));
+  const x0 = Math.max(0, Math.floor(p.sx - rx)), x1 = Math.min(W - 1, Math.ceil(p.sx + rx));
+  for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
+    const dx = (ix + .5 - p.sx) / rx, dy = (iy + .5 - p.sy) / ry;
+    if (dx * dx + dy * dy + (bayerAt(ix, iy) - .5) * dither > 1) continue;
+    const i = iy * W + ix;
+    if (shadowMask[i] < strength) shadowMask[i] = strength;
+  }
+}
+function applyShadows(refZ) {
+  for (let i = 0; i < pix.length; i++) {
+    const s = shadowMask[i];
+    if (!s) continue;
+    shadowMask[i] = 0;
+    if (!ground[i] || zb[i] !== refZ[i]) continue;
+    if (s === 1) tint(i, SOM_R, SOM_G, SOM_B);
+    else tint(i, SOM2_R, SOM2_G, SOM2_B);
+  }
+}
+// pixel-art edges from the depth buffer. The ground is never touched, so nothing halos around a figure:
+// an object darkens its own silhouette against the ground, and gets a warm rim only over another object
+function shadeEdges() {
+  for (let iy = 1; iy < H - 1; iy++) for (let ix = 1; ix < W - 1; ix++) {
+    const i = iy * W + ix, d = zb[i];
+    if (d < -1e8 || d === groundZ[i]) continue;
+    const a = i - W, b = i + W, c = i - 1, e = i + 1;
+    if (zb[a] === groundZ[a] || zb[b] === groundZ[b] || zb[c] === groundZ[c] || zb[e] === groundZ[e]) {
+      tint(i, BOR_R, BOR_G, BOR_B);
+    } else if (d - zb[a] - GRADIENT_Y > EDGE || d - zb[c] > EDGE) {
+      const p = pix[i];
+      pix[i] = rgb(lerp(p & 255, WARM[0], .3), lerp(p >> 8 & 255, WARM[1], .3), lerp(p >> 16 & 255, WARM[2], .22));
+    } else if (zb[e] - d > EDGE || zb[b] - GRADIENT_Y - d > EDGE) {
+      tint(i, .74, .72, .82);
+    }
+  }
+}
+
+const KIND_NONE = 0, KIND_GRASS = 3;
+const kinds = new Uint8Array(W * H);
+/* ---------- wind ---------- */
+const WIND_FPS = 8; // stepped on purpose: the sway should feel hand-animated, not simulated
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tufts = [], leaves = [];
+const staticShadow = new Uint8Array(W * H);
+const tuftLit = GRASS.map(c => rgb(...c)), tuftDark = GRASS.map(c => rgb(c[0] * .54, c[1] * .52, c[2] * .72));
+function growGrass() {
+  for (let iy = 3; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const i = iy * W + ix;
+    if (kinds[i] !== KIND_GRASS || hash(ix * 3, iy * 5) > .17) continue;
+    const height = 1 + (hash(ix, iy * 2) * 3 | 0);
+    tufts.push({
+      ix, iy, i, height, base: Math.round(noise(ix * .09, iy * .18) * 2.2),
+      phase: ix * .11 + iy * .19 + hash(ix, iy) * .9,
+      bloom: hash(ix * 7, iy) < .022 ? rgb(...(hash(ix, iy) > .5 ? [250, 246, 226] : [240, 200, 84])) : 0,
+    });
+  }
+}
+function drawTufts(t) {
+  for (const tuft of tufts) {
+    const gust = Math.sin(t * .8 + tuft.phase) + .5 * Math.sin(t * 2.1 + tuft.phase * 2.3);
+    const colors = staticShadow[tuft.i] ? tuftDark : tuftLit;
+    for (let k = 1; k <= tuft.height; k++) {
+      const jx = tuft.ix + Math.round(gust * .95 * k / 3), jy = tuft.iy - k;
+      if (jx < 0 || jx >= W) continue;
+      const j = jy * W + jx;
+      if ((kinds[j] !== KIND_GRASS && kinds[j] !== KIND_NONE) || zb[j] !== groundZ[j]) continue;
+      pix[j] = tuft.bloom && k === tuft.height ? tuft.bloom : colors[clamp(tuft.base + k + (gust > 1 ? 1 : 0), 1, 4)];
+    }
+  }
+}
+function drawLeaves(t) {
+  for (const leaf of leaves) {
+    const reach = clamp((leaf.z - 2.5) / 3, .3, 1);
+    const swayX = (Math.sin(t * .9 + leaf.x * .5 + leaf.z * .7) + .55 * Math.sin(t * 2.3 + leaf.k * 1.7)) * reach;
+    const dx = Math.round(swayX * .9), dy = Math.round(Math.sin(t * 1.3 + leaf.y + leaf.k) * reach * .45);
+    const px = leaf.pixels;
+    for (let n = 0; n < px.length; n += 4) {
+      const ix = px[n] + dx, iy = px[n + 1] + dy;
+      if (ix < 0 || iy < 0 || ix >= W || iy >= H) continue;
+      const i = iy * W + ix;
+      if (px[n + 2] <= zb[i]) continue;
+      zb[i] = px[n + 2];
+      pix[i] = px[n + 3];
+    }
+    if (leaf.k % 2 === 0) castShadow(leaf.x + swayX * .12, leaf.y, leaf.z, leaf.r);
+  }
+}
+function bakeOcclusion() {
+  const offsets = [];
+  for (const r of [2, 4]) for (let k = 0; k < 8; k++) {
+    offsets.push([Math.round(Math.cos(k * Math.PI / 4) * r), Math.round(Math.sin(k * Math.PI / 4) * r * .7)]);
+  }
+  for (let iy = 4; iy < H - 4; iy++) for (let ix = 4; ix < W - 4; ix++) {
+    const i = iy * W + ix;
+    if (!ground[i] || zb[i] !== groundZ[i]) continue;
+    let hits = 0;
+    for (const [ox, oy] of offsets) {
+      const j = (iy + oy) * W + ix + ox;
+      if (zb[j] !== groundZ[j]) hits++;
+    }
+    if (!hits) continue;
+    if (hits >= 8) tint(i, .56, .54, .72);
+    else if (hits / 8 > bayerAt(ix, iy)) tint(i, .74, .72, .84);
+  }
+}
+function plot(x, y, z, color) {
+  const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  const i = iy * W + ix;
+  if (p.d <= zb[i]) return;
+  zb[i] = p.d;
+  pix[i] = color;
+}
+// a gnarled trunk, then a dark core under silver-green leaf clusters that sway in drawLeaves
+const CROWN = [[.1, 0, 3.7, 1.6], [-1.4, -.7, 3.3, 1.2], [1.6, .7, 3.4, 1.25], [-.6, 1.1, 3.9, 1.1], [.9, -1.1, 4, 1.1], [.2, .1, 4.9, 1.05]];
+const LEAF_DEEP = [58, 84, 62], LEAF_MID = [100, 126, 78], LEAF_SILVER = [146, 162, 112];
+function growTree(x, y, scale = 1, count = 420, seed = 0) {
+  const bark = () => BARK;
+  capsule([x, y, 0], [x + .3 * scale, y + .1 * scale, 2.2 * scale], .36 * scale, .22 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x - .8 * scale, y - .4 * scale, 3.3 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x + 1.2 * scale, y + .4 * scale, 3.4 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  for (let n = 0; n < count; n++) {
+    const k = n + seed, [cx, cy, cz, spread] = CROWN[n % CROWN.length];
+    const a = hash(k, 7) * 6.283, tilt = hash(k, 8) * 2 - 1, d = Math.cbrt(hash(k, 9)) * spread, flat = Math.sqrt(1 - tilt * tilt);
+    const rx = cx + Math.cos(a) * flat * d, ry = cy + Math.sin(a) * flat * d, rz = cz + tilt * d * .8;
+    const tone = hash(k, 10) + (rz - 4.2) * .22 + (d / spread - .5) * .3;
+    const leaf = tone > .72 ? LEAF_SILVER : tone > .3 ? LEAF_MID : LEAF_DEEP;
+    capture = [];
+    sphere(x + rx * scale, y + ry * scale, rz * scale, (.2 + hash(k, 11) * .22) * scale, leaf, 'rough');
+    leaves.push({ x: x + rx * scale, y: y + ry * scale, z: rz * scale, k, r: .42 * scale, pixels: capture });
+    capture = null;
+  }
+}
+function figure(px, py, yaw, pose, palette, addBone) {
+  const fx = Math.cos(yaw), fy = Math.sin(yaw), sx = -fy, sy = fx, base = pose.z || 0, k = pose.scale || 1;
+  const P = (a, b, c) => [px + (fx * a + sx * b) * k, py + (fy * a + sy * b) * k, c * k + base];
+  const add = (a, b, r0, r1, f) => addBone(a, b, r0 * k, r1 * k, f);
+  const t = palette;
+  const shirt = z => (Math.floor(z * 3.2) % 2 ? t.shirt : t.stripe); // about 3px bands: thinner ones read as noise
+  const legs = () => t.legs, skin = () => t.skin;
+  const crouch = pose.crouch || 0, lean = pose.lean || 0;
+  const hipZ = 1.28 - crouch * .4;
+  const hipA = -crouch * .15;
+  const shA = hipA + Math.sin(lean) * .95, shZ = hipZ + Math.cos(lean) * .95;
+  const neck = P(shA, 0, shZ + .08), head = P(shA + Math.sin(lean) * .32, 0, shZ + .36);
+  const stance = pose.stance == null ? .2 : pose.stance;
+  const footB = P(-stance * 1.2, .2, .12), footF = P(stance * 2, -.2, .12);
+  const kneeB = P(-stance * .4 + crouch * .12, .22, .68 - crouch * .1);
+  const kneeF = P(stance * 1.2 + crouch * .34, -.22, .72 - crouch * .08);
+  const hipB = P(hipA, .15, hipZ), hipF = P(hipA, -.15, hipZ);
+  add(hipB, kneeB, .17, .13, legs); add(kneeB, footB, .13, .1, legs);
+  add(hipF, kneeF, .17, .13, legs); add(kneeF, footF, .13, .1, legs);
+  add(footB, P(-stance * 1.2 + .16, .2, .08), .1, .09, () => SHOE);
+  add(footF, P(stance * 2 + .16, -.2, .08), .1, .09, () => SHOE);
+  const bulk = pose.bulk || 1;
+  add(P(hipA, 0, hipZ), neck, .3 * bulk, .32 * bulk, shirt);
+  add(neck, head, .11, .12, skin);
+  sphere2(add, head, .24, t.skin);
+  sphere2(add, [head[0] - fx * .06, head[1] - fy * .06, head[2] + .08], .205, t.hair);
+  if (t.hat) { // sombrero de fieltro: copa y ala
+    const top = [head[0], head[1], head[2] + .2];
+    for (let k = 0; k < 14; k++) {
+      const a = k / 14 * Math.PI * 2;
+      const q = [top[0] + Math.cos(a) * .3, top[1] + Math.sin(a) * .3, top[2] - .02];
+      add(q, q, .09, .09, () => t.hat);
+    }
+    add([top[0], top[1], top[2]], [top[0], top[1], top[2] + .16], .19, .16, () => t.hat);
+  }
+  const shR = P(shA, .36, shZ - .03), shL = P(shA, -.36, shZ - .03);
+  const armR = pose.armR == null ? 0 : pose.armR, armL = pose.armL == null ? .08 : pose.armL;
+  const elbowR = P(shA + Math.sin(armR) * .46, .4, shZ - .03 - Math.cos(armR) * .46);
+  const handR = P(shA + Math.sin(armR + .18) * .95, .42, shZ - .03 - Math.cos(armR + .18) * .95);
+  const elbowL = P(shA + Math.sin(armL) * .46, -.42, shZ - .03 - Math.cos(armL) * .46);
+  const handL = P(shA + Math.sin(armL + .2) * .9, -.43, shZ - .03 - Math.cos(armL + .2) * .9);
+  add(shR, elbowR, .12, .1, shirt); add(elbowR, handR, .09, .08, skin);
+  add(shL, elbowL, .12, .1, shirt); add(elbowL, handL, .09, .08, skin);
+  return handR;
+}
+function sphere2(add, c, r, color) { add(c, c, r, r, () => color); }
+const dynamicAdd = (a, b, r0, r1, f) => { capsule(a, b, r0, r1, f, 'solid'); pendingShadows.push(a, r0, b, r1); };
+const pendingShadows = [];
+function flushShadows() {
+  for (let i = 0; i < pendingShadows.length; i += 4) {
+    const a = pendingShadows[i], ra = pendingShadows[i + 1], c = pendingShadows[i + 2];
+    const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]) / .25));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      castShadow(lerp(a[0], c[0], t), lerp(a[1], c[1], t), lerp(a[2], c[2], t), ra * .9, 1, 0);
+    }
+    if (a[2] < .25) castShadow(a[0], a[1], 0, .2, 2, 0); // contact under the feet
+  }
+}
+function drawDots(points, color) {
+  for (const [sx, sy] of points) {
+    const ix = sx | 0, iy = sy | 0;
+    if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = color;
+  }
+}
+const ARROW = [
+  '....ooooo....',
+  '....oXXXo....',
+  '....oXXXo....',
+  '....oXXXo....',
+  'oooooXXXooooo',
+  'oXXXXXXXXXXXo',
+  '.oXXXXXXXXXo.',
+  '..oXXXXXXXo..',
+  '...oXXXXXo...',
+  '....oXXXo....',
+  '.....oXo.....',
+  '......o......',
+];
+const INK = rgb(...GAMA.tinta), SIGNAL = rgb(...GAMA.senal), PAPER = rgb(...GAMA.papel);
+// signals get a white halo, so they separate from whatever busy detail sits behind them
+function haloDots(points) {
+  const halo = [];
+  for (const [x, y] of points) for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) halo.push([x + dx, y + dy]);
+  drawDots(halo, PAPER);
+}
+// a bobbing arrow whose tip points at (sx, sy)
+function drawArrow(sx, sy, time) {
+  const bob = STILL ? 0 : Math.floor(time * 3) % 2 * 2;
+  const left = Math.round(sx) - 6, top = Math.round(sy) - ARROW.length - bob;
+  const ink = [], fill = [];
+  ARROW.forEach((row, y) => [...row].forEach((cell, x) => {
+    if (cell === 'o') ink.push([left + x, top + y]);
+    if (cell === 'X') fill.push([left + x, top + y]);
+  }));
+  haloDots(ink);
+  drawDots(ink, INK);
+  drawDots(fill, SIGNAL);
+}
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  const fitScale = Math.min(innerWidth / W, (innerHeight - 40) / H);
+  const scale = Math.max(1, Math.floor(fitScale * dpr)) / dpr;
+  canvas.style.width = W * scale + 'px';
+  canvas.style.height = H * scale + 'px';
+}
+
+</script>
+<script>
+'use strict';
+// Mallas low-poly para el motor Pixel Plays: triángulos en el mismo búfer de profundidad,
+// con las mismas rampas de 5 tonos, tramado Bayer, sombras largas y bordes.
+// Se carga después de engine.js. Todo sigue siendo código: no hay imágenes ni modelos externos.
+
+// ejes de la cámara en el mundo: derecha en pantalla, abajo en pantalla, hacia la cámara
+const CAM_R = [1 / R2, -1 / R2, 0], CAM_D = [SIN / R2, SIN / R2, -COS], CAM_F = [COS / R2, COS / R2, SIN];
+const v3 = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+  lerp: (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)],
+};
+
+// la misma luz que sphere(): arriba a la izquierda, con rebote cálido desde el suelo
+function luzDe(n) {
+  { const [na, nb] = girar(n[0], n[1]); n = [na, nb, n[2]]; } // la normal, en coordenadas de la cámara
+  let dx = v3.dot(n, CAM_R), dy = v3.dot(n, CAM_D), nz = v3.dot(n, CAM_F);
+  if (nz < 0) { dx = -dx; dy = -dy; nz = -nz; } // dos caras: una malla hecha a mano no necesita orden perfecto
+  let l = clamp(-.55 * dx - .6 * dy + .58 * nz, 0, 1);
+  if (dy > .35) l = Math.max(l, .12 + dy * .24);
+  return l;
+}
+
+// sombreado: 1 = suave (la luz cambia píxel a píxel, como en las esferas del motor); 0 = facetas low-poly
+const SUAVE = SCENE.suave == null ? 1 : SCENE.suave;
+// núcleo en Rust: solo con nuestro motor (el original no lo conoce y queda tal cual)
+const NUCLEO = typeof WASM !== 'undefined' && WASM ? WASM : null;
+const MODO_TONO = { solid: 1, flat: 2 }; // 0 = con tramado
+
+// dibuja un triángulo ya proyectado. La luz llega calculada en cada vértice (l0, l1, l2) y se interpola;
+// el recorrido avanza las coordenadas baricéntricas sumando, sin crear objetos por píxel.
+function rasterTri(p0, p1, p2, ramp, modo, l0, l1, l2, bias = 0) {
+  const area = (p1.sx - p0.sx) * (p2.sy - p0.sy) - (p1.sy - p0.sy) * (p2.sx - p0.sx);
+  if (area > -1e-6 && area < 1e-6) return;
+  const inv = 1 / area;
+  const x0 = Math.max(0, Math.floor(Math.min(p0.sx, p1.sx, p2.sx))), x1 = Math.min(W - 1, Math.ceil(Math.max(p0.sx, p1.sx, p2.sx)));
+  const y0 = Math.max(0, Math.floor(Math.min(p0.sy, p1.sy, p2.sy))), y1 = Math.min(H - 1, Math.ceil(Math.max(p0.sy, p1.sy, p2.sy)));
+  // w0 y w1 son lineales en x e y: se calculan en la esquina y se avanza sumando
+  const a0 = -(p2.sy - p1.sy) * inv, b0 = (p2.sx - p1.sx) * inv, a1 = -(p0.sy - p2.sy) * inv, b1 = (p0.sx - p2.sx) * inv;
+  const px0 = x0 + .5, py0 = y0 + .5;
+  let f0 = ((p1.sx - px0) * (p2.sy - py0) - (p1.sy - py0) * (p2.sx - px0)) * inv;
+  let f1 = ((p2.sx - px0) * (p0.sy - py0) - (p2.sy - py0) * (p0.sx - px0)) * inv;
+  const d0 = p0.d, d1 = p1.d, d2 = p2.d, plano = l0 === l1 && l1 === l2;
+  let pinto = false;
+  for (let iy = y0; iy <= y1; iy++, f0 += b0, f1 += b1) {
+    let w0 = f0, w1 = f1, i = iy * W + x0;
+    for (let ix = x0; ix <= x1; ix++, w0 += a0, w1 += a1, i++) {
+      const w2 = 1 - w0 - w1;
+      if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
+      pinto = true;
+      const by = BAYER[(iy & 3) * 4 + (ix & 3)];
+      if (fadeCut && by < fadeCut) continue;
+      const d = w0 * d0 + w1 * d1 + w2 * d2 + bias;
+      if (d <= zb[i]) continue;
+      zb[i] = d;
+      const l = plano ? l0 : w0 * l0 + w1 * l1 + w2 * l2;
+      let k = l * 4.4 + .2;
+      if (modo === 0) k += (by - .5) * DITHER;
+      k = Math.floor(k);
+      pix[i] = ramp[k < (modo === 1 ? 1 : 0) ? (modo === 1 ? 1 : 0) : k > 4 ? 4 : k];
+    }
+  }
+  // un triángulo más chico que un píxel (la punta de un colmillo) igual deja su píxel
+  if (!pinto) {
+    const ix = ((p0.sx + p1.sx + p2.sx) / 3) | 0, iy = ((p0.sy + p1.sy + p2.sy) / 3) | 0;
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+    if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
+    const d = (d0 + d1 + d2) / 3 + bias, i = iy * W + ix;
+    if (d > zb[i]) { zb[i] = d; const k = Math.floor((l0 + l1 + l2) / 3 * 4.4 + .2); pix[i] = ramp[clamp(k, modo === 1 ? 1 : 0, 4)]; }
+  }
+}
+// na, nb, nc: normales de cada vértice (si vienen, la luz se interpola dentro del triángulo)
+function tri(a, b, c, color, mode, bias, na, nb, nc) {
+  const ramp = rampOf(color), modo = MODO_TONO[mode] || 0;
+  let l0, l1, l2;
+  if (na) { l0 = luzDe(na); l1 = luzDe(nb); l2 = luzDe(nc); }
+  else l0 = l1 = l2 = luzDe(v3.norm(v3.cross(v3.sub(b, a), v3.sub(c, a))));
+  const p0 = project(a[0], a[1], a[2]), p1 = project(b[0], b[1], b[2]), p2 = project(c[0], c[1], c[2]);
+  if (NUCLEO) { RAMPA_W.set(ramp); NUCLEO.triangulo(p0.sx, p0.sy, p0.d, p1.sx, p1.sy, p1.d, p2.sx, p2.sy, p2.d, l0, l1, l2, modo, bias || 0, fadeCut, DITHER); return; }
+  rasterTri(p0, p1, p2, ramp, modo, l0, l1, l2, bias);
+}
+
+// sombra de un triángulo: se aplasta contra el suelo, corrido a la derecha según su altura
+function triSombra(a, b, c, fuerza = 1) {
+  const q = p => proyectarSombra(p[0], p[1], p[2]);
+  const p0 = q(a), p1 = q(b), p2 = q(c);
+  if (NUCLEO) { NUCLEO.sombra_triangulo(p0.sx, p0.sy, p1.sx, p1.sy, p2.sx, p2.sy, fuerza); return; }
+  const area = (p1.sx - p0.sx) * (p2.sy - p0.sy) - (p1.sy - p0.sy) * (p2.sx - p0.sx);
+  if (Math.abs(area) < 1e-6) return;
+  const x0 = Math.max(0, Math.floor(Math.min(p0.sx, p1.sx, p2.sx))), x1 = Math.min(W - 1, Math.ceil(Math.max(p0.sx, p1.sx, p2.sx)));
+  const y0 = Math.max(0, Math.floor(Math.min(p0.sy, p1.sy, p2.sy))), y1 = Math.min(H - 1, Math.ceil(Math.max(p0.sy, p1.sy, p2.sy)));
+  // igual que rasterTri: coordenadas baricéntricas que se avanzan sumando
+  const inv = 1 / area, a0 = -(p2.sy - p1.sy) * inv, b0 = (p2.sx - p1.sx) * inv, a1 = -(p0.sy - p2.sy) * inv, b1 = (p0.sx - p2.sx) * inv;
+  const px0 = x0 + .5, py0 = y0 + .5;
+  let f0 = ((p1.sx - px0) * (p2.sy - py0) - (p1.sy - py0) * (p2.sx - px0)) * inv;
+  let f1 = ((p2.sx - px0) * (p0.sy - py0) - (p2.sy - py0) * (p0.sx - px0)) * inv;
+  for (let iy = y0; iy <= y1; iy++, f0 += b0, f1 += b1) {
+    let w0 = f0, w1 = f1, i = iy * W + x0;
+    for (let ix = x0; ix <= x1; ix++, w0 += a0, w1 += a1, i++) {
+      if (w0 < 0 || w1 < 0 || 1 - w0 - w1 < 0) continue;
+      if (shadowMask[i] < fuerza) shadowMask[i] = fuerza;
+    }
+  }
+}
+
+/* ---------- una malla: vértices y caras con color ---------- */
+// m = { v: [[x,y,z]...], f: [[i, j, k, color, mode]...] }
+const nuevaMalla = () => ({ v: [], f: [] });
+function unir(...ms) {
+  const out = nuevaMalla();
+  for (const m of ms) {
+    const o = out.v.length;
+    out.v.push(...m.v);
+    for (const f of m.f) out.f.push([f[0] + o, f[1] + o, f[2] + o, f[3], f[4], f[5]]);
+  }
+  return out;
+}
+function mover(m, fn) { return { v: m.v.map(fn), f: m.f }; }
+// coloca una malla en el mundo: escala, giro sobre z y posición
+function colocar(m, x, y, z, yaw = 0, k = 1) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return m.v.map(p => [x + (p[0] * c - p[1] * s) * k, y + (p[0] * s + p[1] * c) * k, z + p[2] * k]);
+}
+// dibuja una malla con vértices ya colocados. opts.sombra: también proyecta su sombra
+// normales por vértice, promediando las caras que lo tocan (las caras 'plano' no se suavizan)
+function normalesDe(m, V) {
+  const N = V.map(() => [0, 0, 0]);
+  for (const f of m.f) {
+    if (f[5]) continue;
+    const n = v3.cross(v3.sub(V[f[1]], V[f[0]]), v3.sub(V[f[2]], V[f[0]]));
+    for (let k = 0; k < 3; k++) {
+      const acc = N[f[k]], s = v3.dot(acc, n) < 0 ? -1 : 1; // caras con orden distinto no se anulan
+      acc[0] += n[0] * s; acc[1] += n[1] * s; acc[2] += n[2] * s;
+    }
+  }
+  return N.map(v3.norm);
+}
+function dibujarMalla(m, verts, opts = {}) {
+  const V = verts || m.v;
+  const suave = (opts.suave == null ? SUAVE : opts.suave) && !m.plano;
+  const N = suave ? normalesDe(m, V) : null;
+  for (const f of m.f) {
+    const a = V[f[0]], b = V[f[1]], c = V[f[2]];
+    if (N && !f[5]) {
+      // la normal de cada vértice se orienta igual que la de la cara, para que la luz no se invierta
+      const fn = v3.cross(v3.sub(b, a), v3.sub(c, a)), o = n => v3.dot(n, fn) < 0 ? v3.mul(n, -1) : n;
+      tri(a, b, c, f[3], f[4] || opts.mode, opts.bias, o(N[f[0]]), o(N[f[1]]), o(N[f[2]]));
+    } else tri(a, b, c, f[3], f[4] || opts.mode, opts.bias);
+    if (opts.sombra) triSombra(a, b, c);
+  }
+}
+
+/* ---------- constructores ---------- */
+// caja hecha de triángulos (no deja huecos a ninguna escala)
+function caja(x0, y0, z0, x1, y1, z1, col, mode) {
+  const m = nuevaMalla();
+  m.v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+  for (const [a, b, c, d] of [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [0, 3, 2, 1]]) {
+    m.f.push([a, b, c, col, mode, 1], [a, c, d, col, mode, 1]);
+  }
+  return m;
+}
+// anillo de n puntos alrededor de un centro, en el plano formado por u y w
+const anillo = (c, u, w, rx, ry, n, giro = 0) => Array.from({ length: n }, (_, k) => {
+  const a = giro + k / n * Math.PI * 2;
+  return v3.add(c, v3.add(v3.mul(u, Math.cos(a) * rx), v3.mul(w, Math.sin(a) * ry)));
+});
+// une anillos consecutivos con caras. colorDe(i) da el color de la franja i
+function coserAnillos(m, anillos, colorDe, mode, tapar = [true, true]) {
+  const n = anillos[0].length, o = m.v.length;
+  anillos.forEach(r => m.v.push(...r));
+  for (let i = 0; i < anillos.length - 1; i++) for (let k = 0; k < n; k++) {
+    const a = o + i * n + k, b = o + i * n + (k + 1) % n, c = o + (i + 1) * n + (k + 1) % n, d = o + (i + 1) * n + k;
+    const col = colorDe(i, k);
+    m.f.push([a, b, c, col, mode], [a, c, d, col, mode]);
+  }
+  const tapa = (ring, col) => {
+    const ctr = m.v.length; m.v.push(v3.mul(ring.reduce((s, p) => v3.add(s, p), [0, 0, 0]), 1 / n));
+    const base = o + anillos.indexOf(ring) * n;
+    for (let k = 0; k < n; k++) m.f.push([ctr, base + k, base + (k + 1) % n, col, mode]);
+  };
+  if (tapar[0]) tapa(anillos[0], colorDe(0, 0));
+  if (tapar[1]) tapa(anillos[anillos.length - 1], colorDe(anillos.length - 2, 0));
+  return m;
+}
+// torno: gira un perfil [[radio, altura], ...] alrededor del eje z. sx/sy aplastan (óvalos)
+function torno(perfil, n, colorDe, opts = {}) {
+  const sx = opts.sx || 1, sy = opts.sy || 1, giro = opts.giro || 0;
+  const col = typeof colorDe === 'function' ? colorDe : () => colorDe;
+  const anillos = perfil.map(([r, z]) => anillo([0, 0, z], [1, 0, 0], [0, 1, 0], r * sx, r * sy, n, giro));
+  return coserAnillos(nuevaMalla(), anillos, col, opts.mode, opts.tapar || [true, true]);
+}
+// tubo que sigue un camino de puntos con radios; radio 0 al final = punta (cacho, garra, colmillo)
+function tubo(camino, radios, n, colorDe, opts = {}) {
+  const col = typeof colorDe === 'function' ? colorDe : () => colorDe;
+  let prevN = null;
+  const anillos = camino.map((p, i) => {
+    const t = v3.norm(v3.sub(camino[Math.min(i + 1, camino.length - 1)], camino[Math.max(i - 1, 0)]));
+    let nrm = prevN ? v3.sub(prevN, v3.mul(t, v3.dot(prevN, t))) : v3.cross(t, Math.abs(t[2]) < .9 ? [0, 0, 1] : [1, 0, 0]);
+    nrm = v3.norm(nrm); prevN = nrm;
+    const bi = v3.cross(t, nrm), r = radios[i];
+    return anillo(p, nrm, bi, r * (opts.aplanar || 1), r, n);
+  });
+  return coserAnillos(nuevaMalla(), anillos, col, opts.mode, opts.tapar || [true, false]);
+}
+// cono de la base a la punta
+const cono = (base, punta, r, n, col, mode) => tubo([base, punta], [r, 0], n, col, { mode, tapar: [true, false] });
+// curva suave por puntos de control (para cachos curvos, colas, llamas)
+function curva(ctrl, pasos) {
+  const out = [];
+  for (let s = 0; s <= pasos; s++) {
+    const t = s / pasos * (ctrl.length - 1), i = Math.min(Math.floor(t), ctrl.length - 2), f = t - i;
+    const p0 = ctrl[Math.max(i - 1, 0)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(i + 2, ctrl.length - 1)];
+    out.push([0, 1, 2].map(k => .5 * (2 * p1[k] + (-p0[k] + p2[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f * f + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * f * f * f)));
+  }
+  return out;
+}
+// lámina plana con grosor: un polígono [[u,v]...] en el plano (origen, ejeU, ejeV), extruido a lo largo de su normal
+function lamina(poly, grosor, origen, U, Vv, col, mode) {
+  const m = nuevaMalla(), N = v3.mul(v3.norm(v3.cross(U, Vv)), grosor / 2), n = poly.length;
+  const P = ([u, v], s) => v3.add(v3.add(origen, v3.add(v3.mul(U, u), v3.mul(Vv, v))), v3.mul(N, s));
+  poly.forEach(q => m.v.push(P(q, 1)));
+  poly.forEach(q => m.v.push(P(q, -1)));
+  for (const [a, b, c] of orejas(poly)) m.f.push([a, b, c, col, mode, 1], [a + n, c + n, b + n, col, mode, 1]);
+  for (let k = 0; k < n; k++) { const j = (k + 1) % n; m.f.push([k, j, j + n, col, mode, 1], [k, j + n, k + n, col, mode, 1]); }
+  return m;
+}
+// triangula un polígono simple (también cóncavo) cortando "orejas"
+function orejas(poly) {
+  const idx = poly.map((_, i) => i), out = [];
+  const area = poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
+  const sg = area > 0 ? 1 : -1;
+  const cruz = (a, b, c) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * sg;
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 5000) {
+    let corte = false;
+    for (let k = 0; k < idx.length; k++) {
+      const ia = idx[(k + idx.length - 1) % idx.length], ib = idx[k], ic = idx[(k + 1) % idx.length];
+      const a = poly[ia], b = poly[ib], c = poly[ic];
+      if (cruz(a, b, c) <= 0) continue;
+      const dentro = idx.some(j => j !== ia && j !== ib && j !== ic && cruz(a, b, poly[j]) > 0 && cruz(b, c, poly[j]) > 0 && cruz(c, a, poly[j]) > 0);
+      if (dentro) continue;
+      out.push([ia, ib, ic]); idx.splice(k, 1); corte = true; break;
+    }
+    if (!corte) break;
+  }
+  if (idx.length === 3) out.push([idx[0], idx[1], idx[2]]);
+  return out;
+}
+// letras de bloque (3×5) extruidas, para números y letreros como "2026"
+const LETRAS = {
+  '0': ['###', '#.#', '#.#', '#.#', '###'], '1': ['.#.', '##.', '.#.', '.#.', '###'], '2': ['###', '..#', '###', '#..', '###'],
+  '3': ['###', '..#', '.##', '..#', '###'], '4': ['#.#', '#.#', '###', '..#', '..#'], '5': ['###', '#..', '###', '..#', '###'],
+  '6': ['###', '#..', '###', '#.#', '###'], '7': ['###', '..#', '.#.', '.#.', '.#.'], '8': ['###', '#.#', '###', '#.#', '###'],
+  '9': ['###', '#.#', '###', '..#', '###'],
+};
+function texto3d(str, celda, grosor, origen, U, Vv, col, mode) {
+  const partes = [];
+  // cada tramo seguido de una fila es una sola pieza, para que no se vean costuras entre celdas
+  [...str].forEach((ch, n) => (LETRAS[ch] || []).forEach((fila, r) => {
+    for (const m of fila.matchAll(/#+/g)) {
+      const u0 = (n * 4 + m.index) * celda, u1 = u0 + m[0].length * celda, v = (4 - r) * celda;
+      partes.push(lamina([[u0, v], [u1, v], [u1, v + celda], [u0, v + celda]], grosor, origen, U, Vv, col, mode));
+    }
+  }));
+  return unir(...partes);
+}
+
+/* ---------- puente con Blender: archivos .obj ---------- */
+// lee un .obj (y su .mtl) exportado desde Blender. "s 0" = caras planas, "s 1" = suaves.
+// Los colores salen del color difuso (Kd) de cada material. Ejes: los mismos de Blender (Z arriba, X adelante).
+function cargarOBJ(obj, mtl = '') {
+  const colores = {};
+  let cur = null;
+  for (const linea of mtl.split(/\r?\n/)) {
+    const t = linea.trim().split(/\s+/);
+    if (t[0] === 'newmtl') cur = t.slice(1).join(' ');
+    else if (t[0] === 'Kd' && cur) colores[cur] = t.slice(1, 4).map(v => Math.round(Math.pow(+v, 1 / 2.2) * 255)); // Blender guarda color lineal
+  }
+  const m = nuevaMalla();
+  let col = [200, 200, 200], plano = 0;
+  for (const linea of obj.split(/\r?\n/)) {
+    const t = linea.trim().split(/\s+/);
+    if (t[0] === 'v') m.v.push([+t[1], +t[2], +t[3]]);
+    else if (t[0] === 'usemtl') { const nm = t.slice(1).join(' '); col = colores[nm] || (nm.match(/^c_(\d+)_(\d+)_(\d+)/) || []).slice(1, 4).map(Number); if (!col.length) col = [200, 200, 200]; }
+    else if (t[0] === 's') plano = t[1] === '0' || t[1] === 'off' ? 1 : 0;
+    else if (t[0] === 'f') {
+      const idx = t.slice(1).map(q => { const i = parseInt(q, 10); return i < 0 ? m.v.length + i : i - 1; });
+      for (let k = 1; k < idx.length - 1; k++) m.f.push([idx[0], idx[k], idx[k + 1], col, undefined, plano]);
+    }
+  }
+  return m;
+}
+// escribe una malla como .obj + .mtl para abrirla y editarla en Blender
+function aOBJ(m, nombre) {
+  const mats = new Map(), lineas = [`# ${nombre}: exportado desde Bogotá en píxeles`, `mtllib ${nombre}.mtl`, `o ${nombre}`];
+  for (const p of m.v) lineas.push(`v ${p[0].toFixed(4)} ${p[1].toFixed(4)} ${p[2].toFixed(4)}`);
+  let matAct = null, sAct = null;
+  for (const f of m.f) {
+    const c = f[3].map(v => Math.round(v)), nm = `c_${c[0]}_${c[1]}_${c[2]}`;
+    mats.set(nm, c);
+    if (nm !== matAct) { lineas.push(`usemtl ${nm}`); matAct = nm; }
+    const s = f[5] ? '0' : '1';
+    if (s !== sAct) { lineas.push(`s ${s}`); sAct = s; }
+    lineas.push(`f ${f[0] + 1} ${f[1] + 1} ${f[2] + 1}`);
+  }
+  const mtl = [...mats].map(([nm, c]) => `newmtl ${nm}\nKd ${c.map(v => Math.pow(v / 255, 2.2).toFixed(4)).join(' ')}\n`).join('\n');
+  return { obj: lineas.join('\n') + '\n', mtl };
+}
+// los modelos que el anfitrión (render.mjs o el editor) cargó desde la carpeta modelos/
+const MODELOS = window.PP_MODELOS || {};
+// usa el modelo de Blender si existe; si no, el que está hecho en código
+function modelo(nombre, hacer) {
+  const md = MODELOS[nombre];
+  if (md) return cargarOBJ(md.obj, md.mtl || '');
+  return hacer();
+}
+
+</script>
+<script>
+'use strict';
+// Gente del carnaval: cada persona es distinta en cuerpo, ropa, cabeza, gesto y ritmo.
+// Se carga después de engine.js y malla.js. Usa figure() del motor para el esqueleto
+// y mallas low-poly para la ruana, el sombrero, la gorra, el morral y lo que tengan en la mano.
+
+// la misma geometría que figure(): dónde quedan la cabeza y los hombros para una pose dada
+function cuerpoDe(px, py, yaw, pose) {
+  const fx = Math.cos(yaw), fy = Math.sin(yaw), sx = -fy, sy = fx, base = pose.z || 0, k = pose.scale || 1;
+  const P = (a, b, c) => [px + (fx * a + sx * b) * k, py + (fy * a + sy * b) * k, c * k + base];
+  const crouch = pose.crouch || 0, lean = pose.lean || 0, hipZ = 1.28 - crouch * .4, hipA = -crouch * .15;
+  const shA = hipA + Math.sin(lean) * .95, shZ = hipZ + Math.cos(lean) * .95;
+  return { P, k, fx, fy, shA, shZ, hipA, hipZ, lean, head: P(shA + Math.sin(lean) * .32, 0, shZ + .36) };
+}
+
+// mallas de prendas, hechas una sola vez y luego colocadas en cada cuadro
+const PRENDA = {};
+function prenda(clave, hacer) { return PRENDA[clave] || (PRENDA[clave] = hacer()); }
+
+// ruana de lana: cae de los hombros como un poncho, más ancha a los lados que adelante.
+// patron: 'rayas' (finas), 'bandas' (dos franjas en el borde), 'guarda' (borde en zigzag), 'liso'
+function mallaRuana(c1, c2, patron, largo) {
+  const perfil = [[.17, .1], [.42, .0], [.55, -.14], [.59, -.34], [.6, -.56 * largo], [.6, -.72 * largo], [.61, -.84 * largo]];
+  const colorDe = (i, k) => {
+    if (patron === 'rayas') return i % 2 ? c2 : c1;
+    if (patron === 'bandas') return i === 3 || i === 5 ? c2 : c1;
+    if (patron === 'guarda') return i >= 4 && (k + i) % 2 ? c2 : c1;
+    return c1;
+  };
+  const m = torno(perfil, 12, colorDe, { sx: .78, sy: 1.18, mode: 'solid', tapar: [true, false] });
+  // una ruana es un cuadrado de lana con un hueco para la cabeza: cae más larga adelante y atrás que sobre los brazos
+  const V = m.v.map(p => {
+    if (p[2] > -.3) return p;
+    const caida = Math.abs(Math.cos(Math.atan2(p[1] / 1.18, p[0] / .78)));
+    return [p[0], p[1] * (1 - caida * .08), p[2] - caida * .26 * clamp((-p[2] - .3) / .5, 0, 1)];
+  });
+  // flecos: hilitos cortos del color de la franja en todo el borde
+  const borde = V.slice(-12), flecos = [];
+  for (let k = 0; k < 12; k++) for (const f of [0, .5]) {
+    const a = borde[k], b = borde[(k + 1) % 12], q = v3.lerp(a, b, f);
+    flecos.push(tubo([q, [q[0] * 1.02, q[1] * 1.02, q[2] - .1]], [.025, .01], 3, c2, { mode: 'solid' }));
+  }
+  return unir({ v: V, f: m.f }, ...flecos);
+}
+const mallaSombrero = (c, ala = .5) => torno([[0, 0], [ala, -.02], [ala, .03], [.22, .06], [.2, .3], [.13, .34], [0, .34]], 10, (i) => i === 3 ? [c[0] * .55, c[1] * .55, c[2] * .55] : c, { mode: 'solid' });
+const mallaGorra = c => unir(
+  torno([[.2, 0], [.21, .08], [.16, .17], [0, .2]], 8, c, { mode: 'solid', tapar: [false, true] }),
+  lamina([[0, -.17], [.32, -.12], [.32, .12], [0, .17]], .03, [.12, 0, .02], [1, 0, 0], [0, 1, 0], c, 'solid'),
+);
+const mallaGorro = (c, c2) => unir(
+  torno([[.21, -.02], [.22, .1], [.17, .22], [.06, .28], [0, .29]], 8, (i) => i === 0 ? c2 : c, { mode: 'solid' }),
+);
+const mallaMorral = c => caja(-.16, -.24, -.3, .16, .24, .3, c, 'solid');
+const mallaBotella = () => torno([[.05, 0], [.06, .2], [.03, .28], [.025, .34]], 6, [60, 120, 70], { mode: 'solid' });
+const mallaCelular = () => caja(-.015, -.06, -.1, .015, .06, .1, [30, 30, 36], 'solid');
+const mallaSilla = c => unir(
+  caja(-.27, -.27, .58, .27, .27, .64, c, 'solid'),
+  lamina([[-.27, 0], [.27, 0], [.25, .58], [-.25, .58]], .05, [-.27, 0, .64], [0, 1, 0], [0, 0, 1], c, 'solid'),
+  ...[[-.23, -.23], [.23, -.23], [.23, .23], [-.23, .23]].map(([a, b]) => tubo([[a, b, .58], [a * 1.15, b * 1.15, 0]], [.035, .035], 5, c, { mode: 'solid' })),
+);
+
+function ponerMalla(m, pos, yaw, k = 1, extra = {}) {
+  dibujarMalla(m, colocar(m, pos[0], pos[1], pos[2], yaw, k), { sombra: extra.sombra !== false, mode: 'solid' });
+}
+
+// una persona. o: { x, y, yaw, alto, bulk, piel, pelo, ropa: {tipo, c1, c2, patron, largo}, cabeza: {tipo, c}, morral, gesto, ph, vel, sentado, talco, silla }
+function persona(o, t) {
+  const fase = t * (o.vel || 1) + (o.ph || 0);
+  const pose = { scale: o.alto || 1, bulk: o.bulk || 1, stance: o.sentado ? .32 : .08 + (o.abierto || 0), lean: Math.sin(fase * 1.3) * .035 + (o.inclinar || 0) };
+  if (o.sentado) { pose.crouch = 1; pose.z = (o.z || 0) - .24; } else pose.z = o.z || 0;
+  // gestos: cada uno con su ritmo, nunca dos personas iguales
+  let armR = .1 + Math.sin(fase * .9) * .05, armL = .08 + Math.sin(fase * .7 + 1) * .05, enMano = null;
+  switch (o.gesto) {
+    case 'celular': armR = 2.35 + Math.sin(fase * .6) * .08; enMano = 'celular'; break;
+    case 'aplaudir': { const a = Math.abs(Math.sin(fase * 4)); armR = 1.15 + a * .25; armL = 1.15 + a * .25; break; }
+    case 'saludar': armR = 2.7 + Math.sin(fase * 5) * .25; break;
+    case 'tomar': armR = Math.sin(fase * .5) > .3 ? 2.4 : .9; enMano = 'botella'; break;
+    case 'señalar': armR = 1.6; armL = .2; break;
+    case 'brazos': armR = armL = .35; pose.lean += .05; break;
+    case 'bailar': armR = 1.4 + Math.sin(fase * 4) * .7; armL = 1.4 - Math.sin(fase * 4) * .7; pose.lean += Math.sin(fase * 2) * .1; break;
+    case 'lanzar': { const s = (fase % 3.2) / 3.2; armR = s < .25 ? 2.8 * Math.sin(s / .25 * Math.PI) : .2; break; }
+  }
+  pose.armR = armR; pose.armL = armL;
+  const r = o.ropa || {}, piel = o.piel || [204, 150, 112];
+  const pal = {
+    shirt: r.tipo === 'chaleco' ? [244, 112, 28] : (r.c1 || [60, 60, 70]),
+    stripe: r.tipo === 'chaleco' ? [214, 220, 226] : (r.tipo === 'chaqueta' ? r.c1 : (r.c2 || r.c1 || [60, 60, 70])),
+    legs: o.pantalon || [52, 50, 62], hair: o.talco > .6 ? [236, 234, 228] : (o.pelo || [30, 24, 22]), skin: piel,
+  };
+  if (o.silla) ponerMalla(prenda('silla' + o.silla, () => mallaSilla(o.silla)), [o.x, o.y, 0], o.yaw, .95);
+  const mano = figure(o.x, o.y, o.yaw, pose, pal, dynamicAdd);
+  const c = cuerpoDe(o.x, o.y, o.yaw, pose);
+  if (r.tipo === 'ruana') {
+    const m = prenda(`ruana${r.c1}${r.c2}${r.patron}${r.largo}`, () => mallaRuana(r.c1, r.c2 || r.c1, r.patron, r.largo || 1));
+    ponerMalla(m, c.P(c.shA, 0, c.shZ + .02), o.yaw, c.k * (o.bulk || 1) ** .5);
+  }
+  if (o.morral) ponerMalla(prenda('morral' + o.morral, () => mallaMorral(o.morral)), c.P(c.shA - .36, 0, c.shZ - .38), o.yaw, c.k);
+  const cab = o.cabeza || {}, top = [c.head[0], c.head[1], c.head[2] + .2 * c.k];
+  if (cab.tipo === 'sombrero') ponerMalla(prenda('som' + cab.c + cab.ala, () => mallaSombrero(cab.c, cab.ala || .5)), top, o.yaw, c.k);
+  if (cab.tipo === 'gorra') ponerMalla(prenda('gor' + cab.c, () => mallaGorra(cab.c)), [top[0], top[1], top[2] - .1 * c.k], o.yaw + (cab.atras ? Math.PI : 0), c.k);
+  if (cab.tipo === 'gorro') ponerMalla(prenda('gro' + cab.c, () => mallaGorro(cab.c, cab.c2 || cab.c)), [top[0], top[1], top[2] - .12 * c.k], o.yaw, c.k);
+  if (enMano === 'celular') ponerMalla(prenda('cel', mallaCelular), mano, o.yaw, c.k, { sombra: false });
+  if (enMano === 'botella') ponerMalla(prenda('bot', mallaBotella), [mano[0], mano[1], mano[2] - .1], o.yaw, c.k, { sombra: false });
+  // talco pegado en pelo y hombros: puntitos blancos fijos para cada persona
+  if (o.talco) for (let n = 0; n < 6 * o.talco; n++) {
+    const a = hash(n, o.ph * 9) * 6.283, h = hash(o.ph * 7, n);
+    sphere(c.head[0] + Math.cos(a) * .2 * c.k, c.head[1] + Math.sin(a) * .2 * c.k, c.head[2] + (.05 + h * .2) * c.k, .05, [248, 247, 242], 'solid');
+  }
+  return mano;
+}
+
+// arma una multitud variada con una semilla: nadie se repite
+const PIELES = [[204, 150, 112], [176, 124, 92], [222, 172, 134], [150, 104, 78], [192, 136, 100]];
+const LANAS = [[120, 78, 50], [70, 68, 74], [140, 120, 92], [44, 70, 120], [150, 44, 46], [96, 100, 88], [184, 172, 150], [82, 56, 44]];
+const CLAROS = [[226, 212, 184], [196, 58, 52], [236, 230, 216], [72, 52, 40], [214, 170, 60], [40, 38, 44]];
+const CHAQUETAS = [[40, 44, 60], [120, 30, 40], [30, 80, 70], [90, 90, 96], [200, 200, 196], [50, 90, 160]];
+const GESTOS = ['quieto', 'quieto', 'celular', 'aplaudir', 'saludar', 'tomar', 'señalar', 'brazos', 'lanzar', 'celular'];
+function multitud(rnd, n, lugar) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const pick = a => a[Math.floor(rnd() * a.length)];
+    const tipo = rnd() < .58 ? 'ruana' : 'chaqueta'; // los chalecos naranja son de logística: se ponen a mano, pocos
+    const cab = rnd();
+    out.push({
+      ...lugar(i, rnd),
+      alto: .88 + rnd() * .2, bulk: .95 + rnd() * .25, abierto: rnd() * .1,
+      piel: pick(PIELES), pelo: rnd() < .15 ? [90, 86, 80] : [26 + rnd() * 20, 22, 20],
+      pantalon: rnd() < .5 ? [44, 52, 80] : pick([[52, 50, 62], [70, 60, 50], [30, 30, 34]]),
+      ropa: tipo === 'ruana' ? { tipo, c1: pick(LANAS), c2: pick(CLAROS), patron: pick(['rayas', 'bandas', 'guarda', 'liso', 'bandas']), largo: .85 + rnd() * .3 }
+        : { tipo, c1: pick(CHAQUETAS) },
+      cabeza: cab < .35 ? { tipo: 'sombrero', c: pick([[58, 48, 44], [196, 172, 120], [40, 38, 42], [120, 96, 70]]), ala: .42 + rnd() * .16 }
+        : cab < .6 ? { tipo: 'gorra', c: pick([[230, 230, 226], [40, 40, 46], [190, 40, 40], [40, 80, 150]]), atras: rnd() < .2 }
+        : cab < .72 ? { tipo: 'gorro', c: pick([[150, 40, 50], [60, 90, 70], [200, 190, 170]]), c2: pick(CLAROS) } : {},
+      morral: rnd() < .3 ? pick([[40, 40, 48], [70, 90, 60], [120, 40, 40]]) : null,
+      gesto: pick(GESTOS), ph: rnd() * 20, vel: .7 + rnd() * .7, talco: rnd() < .4 ? .3 + rnd() * .7 : 0,
+    });
+  }
+  return out;
+}
+
+</script>
+<script>
+'use strict';
+// Efectos de entrada y salida, y modo de color. Se aplican sobre el cuadro ya dibujado (pix),
+// así que sirven para cualquier escena y para los dos motores. Todo en píxeles enteros, sin suavizado.
+//
+// Ajustes (en PP_SCENE, los pone el editor):
+//   entrada: { tipo, dur }   salida: { tipo, dur }   fondoEfecto: 'blanco' | 'negro'
+//   modoColor: 'color' | 'gris' | 'bn'   (bn = blanco y negro de 1 bit con tramado)
+// Tipos: ninguno, tramado, circulo, circulo-tramado, diamante, pixelado, barrido, persiana
+const FX_TIPOS = {
+  ninguno: 'Ninguno', tramado: 'Tramado (Bayer)', circulo: 'Círculo', 'circulo-tramado': 'Círculo tramado',
+  diamante: 'Diamante isométrico', pixelado: 'Pixelado', barrido: 'Barrido diagonal', persiana: 'Persiana',
+};
+const FX_B8 = (() => { // matriz Bayer 8×8: 64 niveles, transiciones más finas que la 4×4 del motor
+  const m = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+  return m.map(v => (v + .5) / 64);
+})();
+const fxBayer = (x, y) => FX_B8[(y & 7) * 8 + (x & 7)];
+const fxCopia = { buf: null };
+
+// ¿este píxel queda tapado? (función pura: el editor la usa también para sus miniaturas)
+function fxTapa(tipo, x, y, w, h, k, entra) {
+  const by = fxBayer(x, y), cx = w / 2, cy = h / 2, rmax = Math.hypot(cx, cy);
+  switch (tipo) {
+    case 'tramado': return by < k;
+    case 'circulo': return Math.hypot(x + .5 - cx, y + .5 - cy) > (1 - k) * rmax;
+    case 'circulo-tramado': return Math.hypot(x + .5 - cx, y + .5 - cy) / rmax + (by - .5) * .18 > (1 - k) * 1.09;
+    case 'diamante': return (Math.abs(x + .5 - cx) / 2 + Math.abs(y + .5 - cy)) / (cx / 2 + cy) + (by - .5) * .08 > (1 - k) * 1.04;
+    case 'barrido': { const p = entra ? 1 - ((x / w) * .5 + (y / h) * .5) : (x / w) * .5 + (y / h) * .5; return p + (by - .5) * .12 < k * 1.12 - .06; }
+    case 'persiana': return ((y % 12) / 12) < k;
+    case 'pixelado': return k > .75 && by < (k - .75) / .25;
+  }
+  return false;
+}
+// cuánto del cuadro está tapado (0 = nada, 1 = todo) en el segundo t
+function fxAvance(t, dur, cfg) {
+  const e = cfg.entrada, s = cfg.salida;
+  if (e && e.tipo && e.tipo !== 'ninguno' && e.dur > 0 && t < e.dur) return { k: 1 - t / e.dur, tipo: e.tipo, entra: true };
+  if (s && s.tipo && s.tipo !== 'ninguno' && s.dur > 0 && t > dur - s.dur) return { k: Math.min(1, (t - (dur - s.dur)) / s.dur), tipo: s.tipo, entra: false };
+  return null;
+}
+
+function postProceso(t) {
+  const cfg = SCENE, dur = cfg.dur || (window.__escena && window.__escena.DUR) || 6;
+  const fondo = cfg.fondoEfecto === 'negro' ? 0xff191b1c : 0xffffffff;
+  const av = fxAvance(t, dur, cfg);
+  if (av) {
+    const k = av.k;
+    if (av.tipo === 'pixelado') {
+      // los píxeles se agrandan en bloques y al final se disuelven
+      const b = 1 + Math.round(k * k * 22);
+      if (!fxCopia.buf || fxCopia.buf.length !== pix.length) fxCopia.buf = new Uint32Array(pix.length);
+      fxCopia.buf.set(pix);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const sx = Math.min(W - 1, Math.floor(x / b) * b + (b >> 1)), sy = Math.min(H - 1, Math.floor(y / b) * b + (b >> 1));
+        pix[y * W + x] = k > .75 && fxBayer(x, y) < (k - .75) / .25 ? fondo : fxCopia.buf[sy * W + sx];
+      }
+    } else {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (fxTapa(av.tipo, x, y, W, H, k, av.entra)) pix[y * W + x] = fondo;
+    }
+  }
+  const modo = cfg.modoColor;
+  if (modo === 'gris' || modo === 'bn') {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, c = pix[i];
+      const l = (.3 * (c & 255) + .59 * (c >> 8 & 255) + .11 * (c >> 16 & 255)) / 255;
+      if (modo === 'gris') { const g = Math.round(l * 255); pix[i] = (255 << 24 | g << 16 | g << 8 | g) >>> 0; }
+      else pix[i] = l + (fxBayer(x, y) - .5) * .55 > .42 ? 0xffffffff : 0xff191b1c;
+    }
+  }
+}
+
+</script>
+<script>
+'use strict';
+// Corre la versión jugable de una escena (__escena.juego): tamaño en pantalla, clics, arrastres, teclas y el bucle a 30 cuadros/s.
+// Lo usan jugar.html (desde el Taller) y los juegos exportados (un solo archivo, sin servidor).
+//
+// La escena puede ofrecer: iniciar(), paso(dt), hud() → {izquierda, derecha, mensaje, fin},
+//   y para la entrada: clic(x, y)  o  presionar(x, y) / mover(x, y) / soltar()  (en píxeles del lienzo),  tecla(k).
+function arrancarJuego() {
+  const juego = window.__escena && window.__escena.juego, $ = id => document.getElementById(id);
+  if (!juego) { $('titulo').innerHTML = '<b>Esta escena todavía no tiene versión jugable</b>'; return; }
+  // el título puede traer un subtítulo después de " · ": el nombre va en negro y lo demás en gris
+  const [nombre, ...resto] = juego.titulo.split(' · ');
+  $('titulo').innerHTML = `<b>${nombre}</b>` + (resto.length ? ' · ' + resto.join(' · ') : '');
+  // ayuda: una frase y, si el juego declara teclas, cada una como un botón con forma de tecla (también sirve con el dedo)
+  $('ayuda').textContent = juego.ayuda || '';
+  for (const [k, que] of juego.teclas || []) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'tecla';
+    const pinta = () => { b.innerHTML = `<kbd>${k}</kbd>` + (typeof que === 'function' ? que() : que); };
+    b.addEventListener('click', e => { e.stopPropagation(); if (juego.tecla) juego.tecla(k.toLowerCase()); pinta(); b.blur(); });
+    addEventListener('keydown', () => setTimeout(pinta, 0)); pinta(); $('ayuda').append(b);
+  }
+  const lienzo = $('c');
+
+  // tamaño: "pantalla" llena todo lo que se pueda (puede quedar con píxeles de tamaño desigual),
+  // "nítido" usa solo múltiplos enteros (todos los píxeles iguales, pero puede quedar más chico)
+  const TAMANOS = ['pantalla', 'nítido'];
+  let tamano = 'pantalla';
+  try { tamano = localStorage.getItem('pixeles-tamano') || 'pantalla'; } catch {}
+  // encuadre: si el juego lo pide, la pantalla se acerca a la parte del lienzo donde está el diorama (sin cambiar los píxeles)
+  let enc = null;
+  function medirEncuadre() {
+    if (!juego.encuadre) return null;
+    if (juego.encuadre !== 'auto') return juego.encuadre;
+    const p = window.__escena.pix, blanco = p[0]; let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (p[y * W + x] !== blanco) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 <= x0) return null;
+    const arriba = Math.round((y1 - y0) * .34), lado = 10;     // aire arriba para el vuelo y los globos
+    x0 = Math.max(0, x0 - lado); x1 = Math.min(W, x1 + lado); y0 = Math.max(0, y0 - arriba); y1 = Math.min(H, y1 + 12);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function ajustar() {
+    const R = enc || { x: 0, y: 0, w: W, h: H };
+    const margen = enc ? 150 : 84, k = Math.min((innerWidth - (enc ? 24 : 0)) / R.w, (innerHeight - margen) / R.h);
+    const dpr = devicePixelRatio || 1, esc = tamano === 'nítido' ? Math.max(1, Math.floor(k * dpr)) / dpr : k;
+    lienzo.style.width = Math.round(W * esc) + 'px'; lienzo.style.height = Math.round(H * esc) + 'px';
+    const dy = enc ? -8 : 0;
+    if (enc) Object.assign(lienzo.style, { position: 'absolute', left: '50%', top: '50%', transform: `translate(calc(-50% + ${Math.round((W / 2 - R.x - R.w / 2) * esc)}px), calc(-50% + ${Math.round((H / 2 - R.y - R.h / 2) * esc) + dy}px))` });
+    if (enc) { const m = $('mensaje'); m.classList.add('pista'); m.style.bottom = 'auto'; m.style.top = Math.round(innerHeight / 2 + R.h * esc / 2 + dy + 6) + 'px'; }
+    $('tamano').textContent = 'tamaño: ' + tamano;
+  }
+  $('tamano').addEventListener('click', e => {
+    e.stopPropagation();
+    tamano = TAMANOS[(TAMANOS.indexOf(tamano) + 1) % TAMANOS.length];
+    try { localStorage.setItem('pixeles-tamano', tamano); } catch {}
+    ajustar();
+  });
+  addEventListener('resize', ajustar); ajustar();
+
+  juego.iniciar();
+  enc = medirEncuadre(); ajustar();
+  const enLienzo = e => { const r = lienzo.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+  let apretado = false;
+  $('stage').addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    apretado = true; $('stage').setPointerCapture(e.pointerId);
+    const [x, y] = enLienzo(e);
+    if (juego.presionar) juego.presionar(x, y); else if (juego.clic) juego.clic(x, y, e.button);
+  });
+  $('stage').addEventListener('pointermove', e => { if (apretado && juego.mover) juego.mover(...enLienzo(e)); });
+  const fin = () => { if (!apretado) return; apretado = false; if (juego.soltar) juego.soltar(); };
+  $('stage').addEventListener('pointerup', fin); $('stage').addEventListener('pointercancel', fin);
+  addEventListener('keydown', e => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault(); if (juego.tecla) juego.tecla(e.key); });
+
+  let ultimo = performance.now(), acc = 0;
+  function bucle(now) {
+    acc += Math.min(.1, (now - ultimo) / 1000); ultimo = now;
+    while (acc >= 1 / 30) { juego.paso(1 / 30); acc -= 1 / 30; }
+    const h = juego.hud();
+    $('marcador').innerHTML = [h.izquierda, h.derecha].filter(Boolean).map(s => `<b>${s}</b>`).join(' &nbsp;·&nbsp; ');
+    const msj = $('mensaje'), txt = h.mensaje || '';
+    if (msj.dataset.txt !== txt) { msj.dataset.txt = txt; msj.textContent = ''; if (txt) { const sp = document.createElement('span'); sp.textContent = txt; msj.append(sp); } }
+    msj.className = (h.fin ? 'fin ' + h.fin : '') + (enc && !h.fin ? ' pista' : '');
+    if (enc) msj.style.top = h.fin ? '' : msj.style.top, msj.style.bottom = h.fin ? '' : 'auto';
+    requestAnimationFrame(bucle);
+  }
+  requestAnimationFrame(bucle);
+}
+
+</script>
+<script>
+'use strict';
+// @escena w=360 h=640 s=15 originY=0 shadowX=1.3 shadowY=-.12
+// Tejo: cancha de tejo con muro de ladrillo "TEJO", bocín y mechas que revientan, y un vecino que celebra.
+// Video: un bot lanza solo. Juego (jugar.html): arrastra hacia atrás y suelta para lanzar.
+const FPS_V = SCENE.fps || 30, DUR = SCENE.dur || 12, BPS = 2, EVENTOS = [];
+const AUTO = !window.__jugando; // en el video lanza el bot; jugando, lanzas tú
+// azar con semilla: el video sale igual cada vez (y se puede ver en cualquier segundo)
+let semilla = 1 + (SCENE.semilla || 0);
+const rnd = () => (semilla = (semilla * 1664525 + 1013904223) >>> 0) / 4294967296;
+/* ---------- cancha ---------- */
+const XF = -5.2, XB = -7.8, HALF = 1.5, K = .7;      // cara de greda inclinada: z = K * (XF - x)
+const faceZ = x => K * (XF - x);
+const RING = { x: -6.5, y: 0, r: .58 };
+const WALL = { x0: -9.5, x1: -9.05, y0: -3.8, y1: 3.8, z1: 3.0 };
+const THROW = { x: 6.6, y: 0 };
+const GRAVITY = 13;
+
+const GRASS_K = 3, KIND_LANE = 1, KIND_PAD = 2;
+const DIRT = [138, 104, 76], GREDA = [108, 114, 118], PAD = [168, 164, 156];
+const STEEL = [118, 124, 136], PAPER_C = [244, 240, 228];
+const BRICK = [[168, 76, 52], [154, 68, 48], [178, 90, 60], [146, 72, 56]], MORTAR = [200, 190, 172];
+const PLAYER = { shirt: [122, 86, 58], stripe: [222, 206, 176], legs: [52, 50, 62], hair: [30, 24, 22], skin: [204, 150, 112], hat: [58, 48, 44] };
+const VECINO = { shirt: [196, 58, 52], stripe: [196, 58, 52], legs: [62, 74, 104], hair: [44, 34, 30], skin: [190, 138, 102] };
+
+function groundColor(x, y, ix, iy, i) {
+  const edge = Math.pow(Math.pow(Math.abs(x + .7) / 10.7, 4) + Math.pow(Math.abs(y) / 5.4, 4), .25);
+  const rough = edge + (noise(x * 1.2, y * 1.2) - .5) * .14;
+  if (rough > 1.04) return 0;
+  if (rough > .92 && hash(ix, iy) < (rough - .92) / .12) return 0;
+  const fine = hash(ix, iy);
+  if (x > 5.2 && x < 8.2 && Math.abs(y) < 1.5) {            // lanzadero de cemento
+    kinds[i] = KIND_PAD;
+    if (Math.abs(x - 5.2) < .08) return rgb(236, 232, 222);  // la raya
+    const crack = Math.abs(noise(x * 1.4, y * 6) - .5) < .02;
+    return rampOf(PAD)[crack ? 1 : clamp(Math.floor(2.6 + (noise(x, y) - .5) * 1.2 + (bayerAt(ix, iy) - .5) * .6), 2, 3)];
+  }
+  const lane = Math.abs(y) < 2.1 + noise(x * .7, 3) * .5 && x > -9.2 && x < 8.6;
+  if (lane || (x < -8.2 && Math.abs(y) < 4.4)) {
+    kinds[i] = KIND_LANE;
+    const ramp = rampOf(DIRT);
+    if (fine > .975) return ramp[4];
+    if (hash(ix - 1, iy - 1) > .975) return ramp[0];
+    const worn = Math.max(0, 1 - Math.abs(y) / 1.2) * .2;
+    return ramp[clamp(Math.floor(1.5 + (noise(x * 2.5, y * 2.5) * .6 + .2 + worn) * 2.4 + (bayerAt(ix, iy) - .5) * .9), 1, 4)];
+  }
+  kinds[i] = KIND_GRASS;
+  const t = noise(x * .9, y * .9) * 1.15 + (fine - .5) * .55 - .08;
+  return rgb(...GRASS[clamp(Math.floor(t * 4.2), 0, 3)]);
+}
+
+// pinta un punto con su rampa y tramado (para superficies que box() no sabe hacer)
+function paint(x, y, z, c, level) {
+  const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  const i = iy * W + ix;
+  if (p.d <= zb[i]) return;
+  zb[i] = p.d;
+  pix[i] = rampOf(c)[clamp(Math.floor(level + (bayerAt(ix, iy) - .5) * .6), 0, 4)];
+}
+const ST = .04;
+
+// letras de 5x7 para el letrero pintado a mano
+const FONT = {
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  J: ['..###', '...#.', '...#.', '...#.', '...#.', '#..#.', '.##..'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+};
+function letrero(y, z) { // coordenadas sobre la cara del muro; devuelve true si hay pintura
+  const word = 'TEJO', cell = .17, wLetter = 6 * cell, total = word.length * wLetter - cell;
+  const u = (total / 2 - y), v = (2.8 - z);
+  if (u < 0 || v < 0 || u >= total || v >= 7 * cell) return false;
+  const li = Math.floor(u / wLetter), cx = Math.floor((u - li * wLetter) / cell), cy = Math.floor(v / cell);
+  if (cx > 4) return false;
+  const g = FONT[word[li]];
+  return g[cy][cx] === '#' && hash(Math.floor(u * 40), Math.floor(v * 40)) > .08; // pintura algo gastada
+}
+function brickAt(y, z, seed) {
+  const row = Math.floor(z / .24), off = row % 2 ? .26 : 0, col = Math.floor((y + off + seed) / .52);
+  const fz = z / .24 - row, fy = (y + off + seed) / .52 - col;
+  if (fz < .17 || fy < .07) return [MORTAR, 3];
+  const h = hash(row, col + seed * 7);
+  return [BRICK[Math.floor(h * BRICK.length)], 1.7 + h * .9];
+}
+
+function bakeWall() {
+  const w = WALL;
+  for (let y = w.y0; y <= w.y1; y += ST) for (let z = 0; z <= w.z1; z += ST) {   // cara de frente
+    if (letrero(y, z)) { paint(w.x1, y, z, [240, 236, 222], 2.6); continue; }
+    const [col, lv] = brickAt(y, z, 0);
+    paint(w.x1, y, z, col, lv);
+  }
+  for (let x = w.x0; x <= w.x1; x += ST) for (let y = w.y0; y <= w.y1; y += ST) paint(x, y, w.z1, brickAt(y, x * 2, 3)[0], 3.3); // corona
+  for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 5); paint(x, w.y1, z, c2, l2 + .8); } // canto
+}
+
+function bakeBox() {
+  // greda húmeda en la cara inclinada, con el bocín de acero en el centro
+  for (let x = XB; x <= XF; x += ST * .7) for (let y = -HALF; y <= HALF; y += ST) {
+    const z = faceZ(x), dr = Math.hypot(x - RING.x, y - RING.y);
+    if (Math.abs(dr - RING.r) < .055) { paint(x, y, z + .03, STEEL, 3.2 - (y + x * .3) * .4); continue; }
+    const wet = noise(x * 4, y * 4), dent = noise(x * 9 + 4, y * 9) > .78 ? -.7 : 0;
+    paint(x, y, z, GREDA, 2.4 + wet * 1.1 + dent);
+  }
+  const wood = [118, 82, 52];
+  // costados triangulares
+  for (const y of [-HALF - .12, HALF]) for (let x = XB - .1; x <= XF + .05; x += ST) for (let z = 0; z <= faceZ(Math.min(x, XF)) + .08; z += ST) {
+    paint(x, y + (y > 0 ? .12 : 0), z, wood, y > 0 ? 2.2 : 1.6 + noise(x * 5, z * 9) * .5);
+    paint(x, y, z, wood, 2.0);
+  }
+  box(XF, -HALF - .12, 0, XF + .14, HALF + .12, .16, wood, 2);                       // labio
+  box(XB - .16, -HALF - .12, 0, XB, HALF + .12, faceZ(XB) + .1, [104, 72, 46], 4);    // respaldo
+}
+
+function bakeProps() {
+  // canasta de cerveza con botellas ámbar (sin marca)
+  box(-3.4, -3.9, 0, -2.5, -3.2, .5, [196, 168, 46], 6);
+  castShadow(-2.95, -3.55, .3, .5);
+  // silla plástica blanca
+  const blanco = [236, 234, 228];
+  box(-1.7, -3.85, .5, -1.05, -3.2, .58, blanco, 8);
+  box(-1.7, -3.9, .58, -1.05, -3.82, 1.2, blanco, 9);
+  for (const [x, y] of [[-1.68, -3.85], [-1.12, -3.85], [-1.68, -3.27], [-1.12, -3.27]]) box(x, y, 0, x + .06, y + .06, .5, blanco, 10);
+  for (let t = -1.6; t <= -1.1; t += .15) castShadow(t, -3.5, .55, .32);
+  // un árbol de barrio
+  plantarArbol();
+}
+
+/* ---------- cosas a las que se les puede pegar: el árbol, las botellas y el vecino ---------- */
+const ARBOL = { x: 2.6, y: -4.3, tronco: [], hojas: [] }, VEC = { x: -4.3, y: -3.0 }, AMBAR = [132, 76, 28], PELAJE = [150, 96, 50], ESPECTRO = [240, 242, 250], NEGRO = [30, 26, 34];
+const BOT = []; for (let a = 0; a < 3; a++) for (let b = 0; b < 2; b++) BOT.push([-3.25 + a * .3, -3.75 + b * .33]);
+// el árbol se guarda como píxeles sueltos (tronco y cada racimo de hojas) para poder sacudirlo y tumbarlo
+function plantarArbol() {
+  const { x, y } = ARBOL, scale = .85, bark = () => BARK;
+  capture = [];
+  capsule([x, y, 0], [x + .3 * scale, y + .1 * scale, 2.2 * scale], .36 * scale, .22 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x - .8 * scale, y - .4 * scale, 3.3 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  capsule([x + .3 * scale, y + .1 * scale, 2.2 * scale], [x + 1.2 * scale, y + .4 * scale, 3.4 * scale], .2 * scale, .13 * scale, bark, 'rough');
+  ARBOL.tronco = capture; capture = null;
+  for (let n = 0; n < 360; n++) {
+    const k = n + 11, [cx, cy, cz, spread] = CROWN[n % CROWN.length];
+    const a = hash(k, 7) * 6.283, tilt = hash(k, 8) * 2 - 1, d = Math.cbrt(hash(k, 9)) * spread, flat = Math.sqrt(1 - tilt * tilt);
+    const rx = cx + Math.cos(a) * flat * d, ry = cy + Math.sin(a) * flat * d, rz = cz + tilt * d * .8;
+    const tone = hash(k, 10) + (rz - 4.2) * .22 + (d / spread - .5) * .3;
+    capture = [];
+    sphere(x + rx * scale, y + ry * scale, rz * scale, (.2 + hash(k, 11) * .22) * scale, tone > .72 ? LEAF_SILVER : tone > .3 ? LEAF_MID : LEAF_DEEP, 'rough');
+    ARBOL.hojas.push({ x: x + rx * scale, y: y + ry * scale, z: rz * scale, k, r: .42 * scale, pixels: capture, caida: false });
+    capture = null;
+  }
+}
+
+function bake() {
+  zb.fill(-1e9);
+  pix.fill(FONDO);
+  for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const g = unproject(ix + .5, iy + .5), i = iy * W + ix, c = groundColor(g.x, g.y, ix, iy, i);
+    if (!c) continue;
+    pix[i] = c; ground[i] = 1;
+    zb[i] = profSuelo(g.x, g.y);
+  }
+  growGrass();
+  groundZ.set(zb);
+  bakeWall();
+  bakeBox();
+  bakeProps();
+  // sombras largas del muro y de la caja
+  for (let y = WALL.y0; y <= WALL.y1; y += .3) for (let z = .3; z <= WALL.z1; z += .4) castShadow(WALL.x1, y, z, .3);
+  for (let y = -HALF; y <= HALF; y += .3) for (let x = XB; x <= XF; x += .4) castShadow(x, y, faceZ(x) * .8, .3);
+  pendingShadows.length = 0;
+  flushShadows();
+  bakeOcclusion();
+  staticShadow.set(shadowMask);
+  applyShadows(groundZ);
+  bakedPix.set(pix);
+  bakedZ.set(zb);
+}
+
+/* ---------- estado ---------- */
+const MECHA_POS = [[RING.x + RING.r, 0], [RING.x - RING.r, 0], [RING.x, RING.r], [RING.x, -RING.r]];
+const G = {
+  phase: 'aim', time: 0, timer: 0, power: 0, yaw: Math.PI, swing: 0, released: false,
+  tejo: null, stuck: [], mechas: [], smoke: [], sparks: [], scorch: [], flash: null,
+  totazos: 0, throws: 0, cheer: 0, pointer: null, status: '',
+  globos: [], botellas: BOT.map(() => true), vidrios: [], hojitas: [], auch: 0, arbol: { golpes: 0, tiembla: 0, cae: 0 }, ardilla: null, fantasma: null, fin: null,
+};
+function newMechas() {
+  G.mechas = MECHA_POS.map(([x, y], k) => ({ x, y, alive: true, k }));
+  G.stuck = []; G.scorch = []; G.throws = 0;
+}
+function setStatus(t) { if (t && t !== G.status) EVENTOS.push({ t: G.time, tipo: 'estado', texto: t }); G.status = t; }
+
+/* ---------- lanzamiento ---------- */
+// La mira se piensa en pantalla: lo que el jugador ve bajo la marca es a lo que le tira.
+// Un punto del piso y otro a altura z caen en el mismo píxel si el de arriba está VISTA·z más adelante en x e y.
+const VISTA = 1.2247;
+const OBJETIVOS = [
+  { x: -4.3, y: -3.0, z0: 0, alto: 2.4, radio: .6 },                                   // el vecino, de pies a cabeza
+  { x: -2.95, y: -3.55, z0: 0, alto: .95, radio: .6 },                                  // la canasta de botellas
+  { x: 2.6, y: -4.3, z0: 0, alto: 2.2, radio: .5, arbol: true },                        // el tronco
+  { x: 2.6, y: -4.3, z0: 2.2, alto: 4.2, radio: 1.35, arbol: true },                    // la copa
+];
+function targetFromAim() {
+  const d = 5 + G.power * 12, gx = THROW.x + Math.cos(G.yaw) * d, gy = THROW.y + Math.sin(G.yaw) * d;
+  // la cara inclinada de greda: el punto de la cara que se ve en ese mismo píxel
+  const fx = (gx + VISTA * K * XF) / (1 + VISTA * K), fz = faceZ(fx), fy = gy + VISTA * fz;
+  if (fx <= XF && fx >= XB && Math.abs(fy) <= HALF) return { x: fx, y: fy, z: fz };
+  for (const o of OBJETIVOS) {
+    if (o.arbol && G.arbol.golpes >= 6) continue;
+    const z = clamp(((o.x - gx) + (o.y - gy)) / (2 * VISTA), o.z0, o.alto);       // la altura del objeto que queda bajo la marca
+    if (Math.hypot(gx + VISTA * z - o.x, gy + VISTA * z - o.y) < o.radio) return { x: o.x, y: o.y, z: Math.max(.35, z), cosa: true };
+  }
+  return { x: gx, y: gy, z: 0 };
+}
+function launch(target) {
+  const p0 = { x: THROW.x - .6, y: THROW.y + .45, z: 1.05 };
+  const T = 1.05;
+  const t = {
+    x: p0.x, y: p0.y, z: p0.z, spin: 0,
+    vx: (target.x - p0.x) / T, vy: (target.y - p0.y) / T,
+    vz: (target.z - p0.z + .5 * GRAVITY * T * T) / T,
+  };
+  G.tejo = t; G.throws++; G.tiros = (G.tiros || 0) + 1;
+  sound('whoosh');
+}
+// video: una partida guionada que muestra todo lo que pasa en el juego (mecha, botellas, vecino y el árbol hasta que cae)
+const GUION = [['mecha', 1.5, 1.3], ['botellas', 1.0, 1.1], ['vecino', 1.0, 1.2], ['copa', .7, .4], ['tronco', .6, .35], ['copa', .6, .35], ['copa', .6, 1.1], ['tronco', .6, .35], ['copa', .7, .35]];
+function botGuion() {
+  const paso = GUION[G.tiros]; if (!paso) return null;
+  const [q, apunta, descansa] = paso; let tg;
+  if (q === 'mecha') { const m = G.mechas.filter(m => m.alive).sort((a, b) => a.y - b.y)[0]; tg = { x: m.x, y: m.y, z: faceZ(m.x) }; }
+  else if (q === 'botellas') tg = { x: -2.95, y: -3.55, z: .6, cosa: true };
+  else if (q === 'vecino') tg = { x: VEC.x, y: VEC.y, z: 1.4, cosa: true };
+  else if (q === 'copa') tg = { x: ARBOL.x, y: ARBOL.y, z: 3.3, cosa: true };
+  else tg = { x: ARBOL.x, y: ARBOL.y, z: 1.1, cosa: true };
+  return Object.assign(tg, { apunta, descansa });
+}
+function botTarget() {
+  const g = botGuion(); if (g) return g;
+  const alive = G.mechas.filter(m => m.alive);
+  const aim = alive.length && rnd() < .8 ? alive[Math.floor(rnd() * alive.length)] : RING;
+  const x = aim.x + (rnd() - .5) * .9, y = aim.y + (rnd() - .5) * .9;
+  return { x, y, z: x <= XF && x >= XB ? faceZ(x) : 0 };
+}
+
+function impact(t, onFace) {
+  G.tejo = null;
+  if (!onFace) { G.stuck.push({ x: t.x, y: t.y, z: .04, flat: true }); sound('thud', .5); return settle(); }
+  G.stuck.push({ x: t.x, y: t.y, z: faceZ(t.x) + .03 });
+  let boom = null;
+  for (const m of G.mechas) if (m.alive && Math.hypot(m.x - t.x, m.y - t.y) < .34) { m.alive = false; boom = m; }
+  const dr = Math.hypot(t.x - RING.x, t.y - RING.y);
+  if (boom) explode(boom);
+  else if (Math.abs(dr - RING.r) < .12) sound('clang');
+  else sound('thud', 1);
+  setStatus(boom ? '¡totazo!' : dr < RING.r ? 'embocinada' : '');
+  if (boom || dr < RING.r) { globo(boom ? 'MECHAAA!' : 'BOCIN!', VEC.x, VEC.y, 3.0, 1.9); if (!boom) G.cheer = 1.1; }
+  settle();
+}
+function settle() { if (G.phase !== 'susto' && G.phase !== 'fin') { G.phase = 'rest'; G.timer = 0; } }
+// un cuadrito de texto que sale encima de alguien
+function globo(texto, x, y, z, vida = 1.5) { G.globos = G.globos.filter(g => g.x !== x); G.globos.push({ texto, x, y, z, t: 0, vida }); }
+function golpeVecino() { G.auch = 1.3; G.cheer = 0; globo('AUCH :C', VEC.x, VEC.y, 3.0, 1.7); setStatus('¡al vecino no!'); sound('auch'); }
+function golpeBotellas(t) {
+  const vivas = G.botellas.map((v, k) => v ? k : -1).filter(k => k >= 0).sort((a, b) => Math.hypot(BOT[a][0] - t.x, BOT[a][1] - t.y) - Math.hypot(BOT[b][0] - t.x, BOT[b][1] - t.y));
+  if (!vivas.length) { sound('board'); return; }
+  for (const k of vivas.slice(0, 2)) {
+    G.botellas[k] = false;
+    for (let n = 0; n < 12; n++) { const a = rnd() * 6.283; G.vidrios.push({ x: BOT[k][0], y: BOT[k][1], z: .75, vx: Math.cos(a) * (1 + rnd() * 2), vy: Math.sin(a) * (1 + rnd() * 2), vz: 2 + rnd() * 3, life: 0, c: n % 3 }); }
+  }
+  globo(G.botellas.some(v => v) ? 'NOO!' : 'MIS POLAS!', VEC.x, VEC.y, 3.0, 1.6); G.auch = .8;
+  setStatus(G.botellas.some(v => v) ? 'se rompieron dos' : 'no quedó ni una'); sound('vidrio');
+}
+function golpeArbol(t) {
+  const A = G.arbol; A.golpes++; A.tiembla = 1;
+  const vivas = ARBOL.hojas.filter(h => !h.caida);
+  for (let n = 0; n < 26 && vivas.length; n++) {       // el árbol va quedando pelado
+    const h = vivas.splice(Math.floor(rnd() * vivas.length), 1)[0]; h.caida = true;
+    if (n < 16) G.hojitas.push({ x: h.x, y: h.y, z: h.z, vx: (rnd() - .5) * 1.4, vy: (rnd() - .5) * 1.4, vz: -.3 - rnd() * .6, life: 0, f: rnd() * 6, c: n % 3 });
+  }
+  sound('hojas');
+  if (A.golpes === 1) {   // al primer golpe sale volando la bandada que dormía en el árbol
+    for (let n = 0; n < 7; n++) G.pajaros.push({ x: ARBOL.x + (rnd() - .5) * 1.6, y: ARBOL.y + (rnd() - .5) * 1.6, z: 3 + rnd() * 1.2, vx: (rnd() - .35) * 2.4, vy: -1.2 - rnd() * 2.2, vz: 2.2 + rnd() * 1.6, t: -n * .07, f: rnd() * 6 });
+    sound('pajaros');
+  }
+  if (A.golpes === 4) { G.ardilla = { t: 0 }; setStatus('salió una ardilla'); sound('ardilla'); }
+  else if (A.golpes >= 6) { G.phase = 'susto'; setStatus(''); sound('cruje'); }
+  else setStatus(['', 'espantaste a los pájaros', 'el árbol no tiene la culpa', 'ya, déjalo', '', 'una más y se cae'][A.golpes] || '');
+}
+
+function explode(m) {
+  const z = faceZ(m.x) + .1;
+  G.totazos++;
+  G.flash = { x: m.x, y: m.y, z, t: 0 };
+  for (let k = 0; k < 26; k++) {
+    const a = rnd() * 6.283, sp = rnd();
+    G.smoke.push({ x: m.x + .2, y: m.y, z, vx: Math.cos(a) * sp * 1.2 + .6, vy: Math.sin(a) * sp * 1.2, vz: 1.4 + rnd() * 2, r: .07 + rnd() * .09, life: 0, max: 1.2 + rnd() * 1.4 });
+  }
+  for (let k = 0; k < 26; k++) {
+    const a = rnd() * 6.283;
+    G.sparks.push({ x: m.x, y: m.y, z, vx: Math.cos(a) * 3 + 2, vy: Math.sin(a) * 3, vz: 2 + rnd() * 4, life: 0 });
+  }
+  for (let k = 0; k < 40; k++) G.scorch.push([m.x + (rnd() - .5) * .7, m.y + (rnd() - .5) * .7]);
+  G.cheer = 1.6;
+  sound('boom');
+}
+
+/* ---------- física ---------- */
+function update(dt) {
+  G.time += dt;
+  G.cheer = Math.max(0, G.cheer - dt);
+  const t = G.tejo;
+  if (t) for (let k = 0; k < 6; k++) {
+    const h = dt / 6;
+    t.vz -= GRAVITY * h;
+    t.x += t.vx * h; t.y += t.vy * h; t.z += t.vz * h; t.spin += h * 14;
+    if (!t.dio) {
+      const da = Math.hypot(t.x - ARBOL.x, t.y - ARBOL.y);
+      if (Math.hypot(t.x - VEC.x, t.y - VEC.y) < .55 && t.z < 2.5) { t.dio = 1; golpeVecino(t); }
+      else if (t.x > -3.55 && t.x < -2.35 && t.y > -4.05 && t.y < -3.05 && t.z < 1.0) { t.dio = 1; golpeBotellas(t); }
+      else if (G.arbol.golpes < 6 && ((da < .65 && t.z < 2.4) || (da < 1.4 && t.z > 1.6 && t.z < 4.4))) { t.dio = 1; golpeArbol(t); }
+      if (t.dio) { t.vx *= -.15; t.vy *= -.15; t.vz = Math.min(t.vz, 0); }
+    }
+    if (t.x <= XF && t.x >= XB && Math.abs(t.y) <= HALF && t.z <= faceZ(t.x)) { impact(t, true); break; }
+    if (t.x < WALL.x1 && t.z < WALL.z1) { t.x = WALL.x1; t.vx = 1; t.vz = Math.min(t.vz, 0); sound('board'); }
+    if (t.z <= .04) { impact(t, false); break; }
+  }
+  for (const s of G.smoke) { s.life += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; s.vz *= .97; s.vx *= .98; s.r += dt * .17; }
+  G.smoke = G.smoke.filter(s => s.life < s.max);
+  for (const s of G.sparks) { s.life += dt; s.vz -= GRAVITY * .6 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; }
+  G.sparks = G.sparks.filter(s => s.life < .5 && s.z > 0);
+  if (G.flash) { G.flash.t += dt; if (G.flash.t > .14) G.flash = null; }
+  G.auch = Math.max(0, G.auch - dt);
+  for (const g of G.globos) g.t += dt; G.globos = G.globos.filter(g => g.t < g.vida);
+  for (const v of G.vidrios) { v.life += dt; v.vz -= GRAVITY * dt; v.x += v.vx * dt; v.y += v.vy * dt; v.z = Math.max(.03, v.z + v.vz * dt); if (v.z <= .03) { v.vx *= .6; v.vy *= .6; } }
+  G.vidrios = G.vidrios.filter(v => v.life < 2.2);
+  for (const h of G.hojitas) { h.life += dt; h.x += (h.vx + Math.sin(h.life * 5 + h.f) * .8) * dt; h.y += h.vy * dt; h.z = Math.max(.03, h.z + h.vz * dt); }
+  G.hojitas = G.hojitas.filter(h => h.life < 5);
+  for (const b of G.pajaros || []) { b.t += dt; if (b.t > 0) { b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vx += Math.sin(b.t * 3 + b.f) * dt * 1.5; } }
+  G.pajaros = (G.pajaros || []).filter(b => b.t < 5);
+  const A = G.arbol; A.tiembla = Math.max(0, A.tiembla - dt * 1.4);
+  if (G.ardilla) { G.ardilla.t += dt; if (G.ardilla.t > 6) G.ardilla = null; }
+  if (A.golpes >= 6 && A.cae < 1) { A.cae = Math.min(1, A.cae + dt / 1.3); if (A.cae >= 1) { sound('boom'); G.fantasma = { t: 0 }; } }
+  if (G.fantasma && !G.fin) { G.fantasma.t += dt; if (G.fantasma.t > .9 && G.fantasma.t - dt <= .9) sound('susto'); if (G.fantasma.t > 3.6) { G.fin = { t: 0 }; G.phase = 'fin'; sound('fin'); } }
+  if (G.fin) G.fin.t += dt;
+
+  if (G.phase === 'swing') {
+    G.swing = Math.min(1, G.swing + dt / .3);
+    if (!G.released && G.swing > .6) { G.released = true; launch(G.botAim || targetFromAim()); }
+    if (G.swing >= 1) G.phase = 'fly';
+  } else if (G.phase === 'rest') {
+    G.timer += dt;
+    if (G.timer > (AUTO ? G.descansa || 1.5 : .7)) {
+      if (!(AUTO && GUION[G.tiros]) && G.throws >= 6 || !G.mechas.some(m => m.alive)) newMechas();
+      G.phase = 'aim'; G.timer = 0; G.power = 0; G.botAim = null;
+      setStatus(AUTO || G.tiros >= 2 ? '' : 'arrastra hacia atrás y suelta');
+    }
+  } else if (G.phase === 'aim' && AUTO) {
+    G.timer += dt;
+    if (!G.botAim) G.botAim = botTarget();
+    G.yaw = Math.atan2(G.botAim.y - THROW.y, G.botAim.x - THROW.x);
+    const ap = G.botAim.apunta || 1.1;
+    G.descansa = G.botAim.descansa || 1.5;
+    G.power = ease(clamp((G.timer - ap * .3) / (ap * .5), 0, 1)) * (G.botAim.apunta ? clamp((Math.hypot(G.botAim.x - THROW.x, G.botAim.y - THROW.y) - 5) / 12, .1, 1) : .8);
+    if (G.timer > ap) { G.phase = 'swing'; G.swing = 0; G.released = false; }
+  }
+}
+
+/* ---------- dibujo ---------- */
+function steelDisc(c, nrm, r) {
+  // disco de acero de radio r con normal nrm, centrado en c
+  let u = [-nrm[1], nrm[0], 0];
+  if (Math.hypot(...u) < .1) u = [1, 0, 0];
+  const lu = Math.hypot(...u); u = u.map(v => v / lu);
+  const v = [nrm[1] * u[2] - nrm[2] * u[1], nrm[2] * u[0] - nrm[0] * u[2], nrm[0] * u[1] - nrm[1] * u[0]];
+  const light = clamp(.5 - .5 * nrm[0] - .4 * nrm[1] + .6 * nrm[2], 0, 1);
+  for (let rr = 0; rr <= r; rr += .035) for (let a = 0; a < 6.283; a += .045 / Math.max(rr, .05)) {
+    const cs = Math.cos(a), sn = Math.sin(a);
+    const x = c[0] + (u[0] * cs + v[0] * sn) * rr, y = c[1] + (u[1] * cs + v[1] * sn) * rr, z = c[2] + (u[2] * cs + v[2] * sn) * rr;
+    const rim = rr > r - .05 ? -.8 : 0, shine = (cs * .6 - sn * .5) * .7;
+    paint(x, y, z, STEEL, 1.4 + light * 2.2 + rim + shine);
+  }
+}
+function mechaDraw(m) {
+  // triángulo de papel con pólvora, apuntando al centro del bocín
+  const dx = RING.x - m.x, dy = RING.y - m.y, l = Math.hypot(dx, dy) || 1, ax = dx / l, ay = dy / l;
+  for (let a = -.1; a <= .16; a += .018) for (let b = -.13; b <= .13; b += .018) {
+    const w = .13 * (.16 - a) / .26;
+    if (Math.abs(b) > w) continue;
+    const x = m.x + ax * a - ay * b, y = m.y + ay * a + ax * b;
+    paint(x, y, faceZ(x) + .05, PAPER_C, 3.1 - a * 2);
+  }
+}
+function dibujarArbol(windT) {
+  const A = G.arbol, B = project(ARBOL.x, ARBOL.y, 0), k = clamp(A.cae, 0, 1), ang = k * k * 1.42, ca = Math.cos(ang), sa = Math.sin(ang);
+  const tiem = A.tiembla > 0 ? Math.round(Math.sin(G.time * 46) * 2.4 * A.tiembla) : 0;
+  const pon = (px, dx, dy) => {
+    for (let n = 0; n < px.length; n += 4) {
+      let ix = px[n] + dx, iy = px[n + 1] + dy;
+      if (ang) { const rx = ix - B.sx, ry = iy - B.sy; ix = Math.round(B.sx + rx * ca - ry * sa); iy = Math.round(B.sy + rx * sa + ry * ca); }
+      if (ix < 0 || iy < 0 || ix >= W - 1 || iy >= H) continue;
+      const i = iy * W + ix, d = px[n + 2] + (ang ? 3 : 0);
+      if (d > zb[i]) { zb[i] = d; pix[i] = px[n + 3]; }
+      if (ang && d > zb[i + 1]) { zb[i + 1] = d; pix[i + 1] = px[n + 3]; }
+    }
+  };
+  pon(ARBOL.tronco, Math.round(tiem * .3), 0);
+  for (const leaf of ARBOL.hojas) {
+    if (leaf.caida) continue;
+    const reach = clamp((leaf.z - 2.5) / 3, .3, 1);
+    const swayX = (Math.sin(windT * .9 + leaf.x * .5 + leaf.z * .7) + .55 * Math.sin(windT * 2.3 + leaf.k * 1.7)) * reach;
+    pon(leaf.pixels, Math.round(swayX * .9) + tiem, Math.round(Math.sin(windT * 1.3 + leaf.y + leaf.k) * reach * .45));
+    if (!ang && leaf.k % 2 === 0) castShadow(leaf.x + swayX * .12, leaf.y, leaf.z, leaf.r);
+  }
+  if (!ang) for (let z = .3; z < 2; z += .4) castShadow(ARBOL.x, ARBOL.y, z, .28);
+  if (k >= 1) capsule([ARBOL.x, ARBOL.y, 0], [ARBOL.x, ARBOL.y, .32], .3, .28, () => BARK, 'rough');   // el tocón
+}
+function dibujarArdilla() {
+  const t = G.ardilla.t, baja = clamp(t / .7, 0, 1), corre = clamp((t - .7) / 3.4, 0, 1);
+  const x = ARBOL.x + .35 - corre * 5.2, y = ARBOL.y + .5 + Math.sin(corre * 9) * .3, salto = corre > 0 && corre < 1 ? Math.abs(Math.sin(t * 14)) * .22 : 0, z = (1 - baja) * 1.9 + .16 + salto;
+  if (t > 5.2 && Math.floor(t * 12) % 2) return;                       // se va parpadeando
+  sphere(x, y, z, .17, PELAJE, 'solid'); sphere(x - .2, y, z + .1, .12, PELAJE, 'solid');
+  capsule([x + .16, y, z], [x + .34, y, z + .34 + Math.sin(t * 10) * .05], .09, .14, () => PELAJE, 'solid');
+  castShadow(x, y, z, .2, 1, 0);
+}
+const NINO = { shirt: [214, 218, 228], stripe: [214, 218, 228], legs: [196, 200, 212], hair: [18, 16, 22], skin: [226, 228, 236] }, PELO = [18, 16, 22], OJERA = [70, 60, 92];
+function dibujarFantasma() {
+  // no flota: aparece de pie junto al tocón, y se acerca a saltos, como si faltaran cuadros
+  const t = G.fantasma.t, sale = clamp(t / .7, 0, 1), paso = Math.floor(clamp((t - .9) / 2.6, 0, 1) * 7) / 7, K2 = .95 + paso * .55;
+  if (t < .7 && Math.floor(t * 16) % 2) return;                                                        // parpadea al aparecer
+  const x = lerp(ARBOL.x + .2, THROW.x - .9, paso), y = lerp(ARBOL.y + .5, THROW.y, paso), yaw = Math.atan2(THROW.y - y, THROW.x - x);
+  const ax = Math.cos(yaw), ay = Math.sin(yaw), tiembla = Math.sin(t * 40) * .015;
+  // cuerpo tieso, brazos caídos; cuando ya está cerca, levanta uno hacia ti
+  figure(x + tiembla, y, yaw, { scale: K2 * .8, stance: .05, lean: .12, armR: paso > .7 ? 1.5 : .05, armL: .05, z: (1 - sale) * -.6 }, NINO, dynamicAdd);
+  const hz = 2.55 * K2 * .8 + (1 - sale) * -.6, r0 = .34 * K2;
+  sphere(x + ax * .1 * K2, y + ay * .1 * K2, hz, r0, NINO.skin, 'solid');                               // cabeza grande y pálida
+  sphere(x - ax * .06 * K2, y - ay * .06 * K2, hz + r0 * .32, r0 * 1.02, PELO, 'solid');                 // pelo negro en casco
+  for (let k = -3; k <= 3; k++) sphere(x + (ax * .3 - ay * k * .07) * K2, y + (ay * .3 + ax * k * .07) * K2, hz + r0 * .5, r0 * .28, PELO, 'solid');   // el capul
+  for (const s2 of [-1, 1]) capsule([x - ay * s2 * r0 * .8, y + ax * s2 * r0 * .8, hz + .1], [x - ay * s2 * r0 * .9, y + ax * s2 * r0 * .9, hz - r0 * .9], r0 * .3, r0 * .2, () => PELO, 'solid');   // mechones a los lados
+  for (const s2 of [-1, 1]) { sphere(x + (ax * .36 - ay * s2 * .13) * K2, y + (ay * .36 + ax * s2 * .13) * K2, hz + .02, r0 * .3, OJERA, 'solid'); sphere(x + (ax * .4 - ay * s2 * .13) * K2, y + (ay * .4 + ax * s2 * .13) * K2, hz + .02, r0 * .2, NEGRO, 'solid'); }
+  sphere(x + ax * .4 * K2, y + ay * .4 * K2, hz - r0 * .5, r0 * (.12 + paso * .22), NEGRO, 'solid');   // la boca se va abriendo
+}
+// letras de 5 de alto para los globos
+const GLIFOS = { E: ['###', '#..', '##.', '#..', '###'], B: ['##.', '#.#', '##.', '#.#', '##.'], W: ['#...#', '#...#', '#.#.#', '##.##', '#...#'], O: ['###', '#.#', '#.#', '#.#', '###'], '!': ['#', '#', '#', '.', '#'], A: ['###', '#.#', '###', '#.#', '#.#'], U: ['#.#', '#.#', '#.#', '#.#', '###'],
+  C: ['###', '#..', '#..', '#..', '###'], H: ['#.#', '#.#', '###', '#.#', '#.#'], ':': ['.', '#', '.', '#', '.'], ' ': ['..', '..', '..', '..', '..'], N: ['#..#', '##.#', '#.##', '#..#', '#..#'],
+  M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'], I: ['#', '#', '#', '#', '#'], S: ['###', '#..', '###', '..#', '###'], P: ['###', '#.#', '###', '#..', '#..'], L: ['#..', '#..', '#..', '#..', '###'] };
+function dibujarGlobo(g) {
+  const Z = 2;   // cada punto de letra ocupa 2×2 píxeles: se lee desde lejos
+  const p = project(g.x, g.y, g.z), filas = [...g.texto].map(ch => GLIFOS[ch] || GLIFOS[' ']), ancho = (filas.reduce((a, f) => a + f[0].length + 1, 0) + 5) * Z, alto = 11 * Z;
+  const entra = clamp(g.t / .12, 0, 1), x0 = clamp(Math.round(p.sx - ancho / 2), 2, W - ancho - 2), y0 = Math.max(2, Math.round(p.sy - alto - 6 - entra * 4 - (g.t < .3 ? Math.sin(g.t * 20) * 2 : 0)));
+  if (g.vida - g.t < .25 && Math.floor(g.t * 20) % 2) return;
+  const px = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) pix[y * W + x] = c; };
+  for (let y = 0; y < alto; y++) for (let x = 0; x < ancho; x++) {
+    const bx = x < 2 ? x : x >= ancho - 2 ? ancho - 1 - x : 2, by = y < 2 ? y : y >= alto - 2 ? alto - 1 - y : 2;
+    if (bx + by < 1) continue;                                                     // esquinas redondeadas
+    px(x0 + x, y0 + y, x < 2 || y < 2 || x >= ancho - 2 || y >= alto - 2 || bx + by < 2 ? INK : PAPER);
+  }
+  const tx = clamp(Math.round(p.sx) - x0 - 4, 6, ancho - 14);
+  for (let k = 0; k < 7; k++) for (let x = 0; x <= 7 - k; x++) px(x0 + tx + x, y0 + alto - 2 + k, x < 2 || x > 5 - k ? INK : PAPER);   // el piquito
+  let cx = x0 + 3 * Z;
+  for (const f of filas) { f.forEach((fila, j) => [...fila].forEach((c, i) => { if (c === '#') for (let q = 0; q < Z * Z; q++) px(cx + i * Z + q % Z, y0 + 3 * Z + j * Z + (q / Z | 0), INK); })); cx += (f[0].length + 1) * Z; }
+}
+function poseThrower() {
+  if (G.phase === 'susto' || G.phase === 'fin') return { bulk: 1.3, crouch: .25, lean: -.3, stance: .3, armR: 2.2, armL: 2.2 };
+  if (G.phase === 'aim') { const p = G.power; return { bulk: 1.3, crouch: .2 + p * .4, lean: .15 + p * .3, stance: .22, armR: -.2 - p * 1.1, armL: .3 }; }
+  if (G.phase === 'swing') { const t = ease(G.swing); return { bulk: 1.3, crouch: lerp(.6, .3, t), lean: lerp(.45, .5, t), stance: .3, armR: lerp(-1.3, 1.9, t), armL: lerp(.3, -.2, t) }; }
+  return { bulk: 1.3, crouch: .1, lean: .1, stance: .14, armR: 1.2 - Math.min(1, G.timer) * 1.1, armL: .1 };
+}
+function draw() {
+  pix.set(bakedPix);
+  zb.set(bakedZ);
+  pendingShadows.length = 0;
+  // jugador con ruana y sombrero, y el vecino que mira (levanta los brazos con cada totazo)
+  const hand = figure(THROW.x, THROW.y + .1, G.yaw, poseThrower(), PLAYER, dynamicAdd);
+  const jump = G.cheer > 0 ? Math.abs(Math.sin(G.cheer * 9)) * .25 : 0;
+  const up = G.cheer > 0 ? 2.7 : G.auch > 0 ? 1.5 : .1;
+  const vh = figure(-4.3 - (G.auch > 0 ? Math.sin(G.auch * 30) * .04 : 0), -3.0, 1.1, { z: jump, armR: up, armL: up, stance: .08, lean: G.auch > 0 ? -.3 : 0, crouch: G.auch > 0 ? .3 : 0 }, VECINO, dynamicAdd);
+  if (!G.cheer && !G.auch) capsule([vh[0], vh[1], vh[2]], [vh[0], vh[1], vh[2] + .32], .07, .05, () => AMBAR, 'gloss');
+  BOT.forEach(([bx, by], k) => { if (G.botellas[k]) capsule([bx, by, .5], [bx, by, .82], .1, .06, () => AMBAR, 'gloss'); });
+  for (const v of G.vidrios) { const p = project(v.x, v.y, v.z), ix = p.sx | 0, iy = p.sy | 0; if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = [rgb(172, 104, 40), rgb(236, 190, 110), rgb(96, 54, 22)][v.c]; }
+  if (G.ardilla) dibujarArdilla();
+  if (G.fantasma) dibujarFantasma();
+  if (G.phase === 'aim' || (G.phase === 'swing' && !G.released)) steelDisc([hand[0], hand[1], hand[2]], [0, 0, 1], .2);
+  // greda quemada donde reventó una mecha
+  for (const [x, y] of G.scorch) {
+    const p = project(x, y, faceZ(x)), i = (p.sy | 0) * W + (p.sx | 0);
+    if (i >= 0 && i < pix.length) tint(i, .6, .58, .66);
+  }
+  for (const m of G.mechas) if (m.alive) mechaDraw(m);
+  for (const s of G.stuck) steelDisc([s.x, s.y, s.z], s.flat ? [0, 0, 1] : [.62, 0, .78], .24);
+  if (G.tejo) {
+    const t = G.tejo;
+    steelDisc([t.x, t.y, t.z], [Math.sin(t.spin) * .7, .3, Math.cos(t.spin)], .24);
+    castShadow(t.x, t.y, t.z, .22, 1, 0);
+  }
+  if (G.flash) {
+    const f = G.flash, k = ease(clamp(f.t / .14, 0, 1));
+    sphere(f.x + .1, f.y, f.z, .25 + k * .9, [255, 236, 160], 'gloss');
+  }
+  for (const s of G.smoke) {
+    fadeCut = clamp(s.life / s.max, 0, 1) * .95;
+    sphere(s.x, s.y, s.z, s.r, s.life < .15 ? [92, 88, 84] : [196, 192, 186], 'rough');
+  }
+  fadeCut = 0;
+  for (const s of G.sparks) {
+    const p = project(s.x, s.y, s.z), ix = p.sx | 0, iy = p.sy | 0;
+    if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = s.life < .2 ? rgb(255, 250, 220) : rgb(250, 190, 70);
+  }
+  const windT = STILL ? 0 : Math.floor(G.time * WIND_FPS) / WIND_FPS;
+  drawLeaves(windT);
+  dibujarArbol(windT);
+  for (const h of G.hojitas) { const p = project(h.x, h.y, h.z), ix = p.sx | 0, iy = p.sy | 0; if (ix >= 0 && iy >= 0 && ix < W - 1 && iy < H && !(h.life > 4 && Math.floor(h.life * 10) % 2)) { const c = rampOf([LEAF_DEEP, LEAF_MID, LEAF_SILVER][h.c])[3]; pix[iy * W + ix] = c; if (Math.sin(h.life * 5 + h.f) > 0) pix[iy * W + ix + 1] = c; } }
+  drawTufts(windT);
+  flushShadows();
+  applyShadows(bakedZ);
+  shadeEdges();
+  if (G.phase === 'aim' && (!AUTO || (G.botAim && G.botAim.apunta)) && G.power > .05) drawAimDots();
+  for (const b of G.pajaros || []) {   // pajaritos: una "v" oscura que aletea
+    if (b.t < 0) continue;
+    const p = project(b.x, b.y, b.z), x = p.sx | 0, y = p.sy | 0, ala = Math.sin(b.t * 22 + b.f) > 0 ? -1 : 1, c = rgb(44, 40, 52);
+    for (const [i, j] of [[0, 0], [-1, ala], [1, ala], [-2, ala * 2], [2, ala * 2], [-3, ala * 2], [3, ala * 2]]) { const xx = x + i, yy = y + j; if (xx >= 0 && yy >= 0 && xx < W && yy < H) pix[yy * W + xx] = c; }
+  }
+  for (const g of G.globos) dibujarGlobo(g);
+  if (G.fin) {   // todo se va a blanco, de adentro hacia afuera
+    const k = clamp(G.fin.t / .9, 0, 1);
+    for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) if (k >= 1 || bayerAt(ix, iy) < k * 1.1) pix[iy * W + ix] = PAPER;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+function drawAimDots() {
+  // se simula el mismo tiro que va a salir, con la misma física, y se marca dónde pega de verdad
+  const tg = (AUTO && G.botAim) || targetFromAim(), p0 = { x: THROW.x - .6, y: THROW.y + .45, z: 1.05 }, T = 1.05;
+  const vx = (tg.x - p0.x) / T, vy = (tg.y - p0.y) / T, vz0 = (tg.z - p0.z + .5 * GRAVITY * T * T) / T;
+  const px = (x, y, c) => { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < W && y < H) pix[y * W + x] = c; };
+  const punto = (sx, sy, r) => { for (let j = -r - 1; j <= r + 1; j++) for (let i = -r - 1; i <= r + 1; i++) { const d = Math.hypot(i, j); if (d <= r + 1.2) px(sx + i, sy + j, d <= r + .3 ? PAPER : INK); } };
+  let x = p0.x, y = p0.y, z = p0.z, vz = vz0, enCara = false, n = 0; const h = 1 / 180, corre = Math.floor(G.time * 10) % 8;
+  for (; n < 400; n++) {
+    vz -= GRAVITY * h; x += vx * h; y += vy * h; z += vz * h;
+    if (x <= XF && x >= XB && Math.abs(y) <= HALF && z <= faceZ(x)) { enCara = true; z = faceZ(x); break; }
+    if (x < WALL.x1 && z < WALL.z1) { x = WALL.x1; break; }
+    if (z <= .04) { z = .04; break; }
+    if (tg.cosa && Math.hypot(x - tg.x, y - tg.y, z - tg.z) < .3) break;      // le va a pegar a algo antes de tocar el piso
+    if ((n + corre) % 8 === 0) { const p = project(x, y, z); punto(p.sx, p.sy, n > 110 ? 1 : .5); }
+  }
+  // la marca: una cruz y un anillo blancos, acostados sobre la greda si cae en la caja
+  const zEn = (ax, ay) => enCara ? faceZ(clamp(ax, XB, XF)) + .06 : z + .02;
+  const marca = (c, dx, dy) => {
+    for (let a2 = 0; a2 < 6.283; a2 += .1) { const ax = x + Math.cos(a2) * .36, ay = y + Math.sin(a2) * .36, p = project(ax, ay, zEn(ax, ay)); px(p.sx + dx, p.sy + dy, c); }
+    for (let d = -.2; d <= .2; d += .04) { let p = project(x + d, y, zEn(x + d, y)); px(p.sx + dx, p.sy + dy, c); p = project(x, y + d, zEn(x, y + d)); px(p.sx + dx, p.sy + dy, c); }
+  };
+  marca(INK, 1, 1); marca(INK, 0, 1); marca(INK, 1, 0); marca(PAPER, 0, 0);
+}
+
+/* ---------- sonido (sintetizado) ---------- */
+let audio = null, muted = false;
+function ensureAudio() {
+  if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
+  const AC = typeof window.AudioContext !== 'undefined' ? window.AudioContext : window.webkitAudioContext;
+  if (AC) audio = new AC();
+}
+function noiseBurst(dur, freq, gainV) {
+  const n = Math.floor(audio.sampleRate * dur), buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+  const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  src.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = gainV;
+  src.connect(f).connect(g).connect(audio.destination); src.start();
+}
+function tone(f0, f1, dur, gainV, type) {
+  const now = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, now); o.frequency.exponentialRampToValueAtTime(f1, now + dur);
+  g.gain.setValueAtTime(gainV, now); g.gain.exponentialRampToValueAtTime(.0005, now + dur);
+  o.connect(g).connect(audio.destination); o.start(now); o.stop(now + dur + .02);
+}
+function sound(kind, amount = .6) {
+  EVENTOS.push({ t: G.time, tipo: 'sonido', kind, amount });
+  if (!audio || muted) return;
+  if (kind === 'boom') { noiseBurst(1.2, 900, .9); tone(90, 34, .7, .7, 'sine'); }
+  else if (kind === 'thud') { tone(120, 50, .12, .4 * amount + .1, 'sine'); noiseBurst(.08, 600, .25 * amount); }
+  else if (kind === 'clang') { tone(1180, 1100, .5, .12, 'triangle'); tone(1760, 1700, .35, .06, 'sine'); tone(120, 50, .1, .3, 'sine'); }
+  else if (kind === 'board') tone(240, 120, .06, .2, 'triangle');
+  else if (kind === 'whoosh') noiseBurst(.25, 1400, .12);
+  else if (kind === 'vidrio') { noiseBurst(.35, 7000, .35); tone(2600, 1800, .18, .12, 'triangle'); tone(3400, 2400, .25, .08, 'sine'); }
+  else if (kind === 'auch') tone(520, 240, .28, .25, 'square');
+  else if (kind === 'hojas') noiseBurst(.5, 3200, .18);
+  else if (kind === 'pajaros') { for (let n = 0; n < 6; n++) setTimeout(() => audio && !muted && tone(2600 + Math.random() * 1400, 3400 + Math.random() * 900, .06, .07, 'sine'), n * 90 + Math.random() * 60); noiseBurst(.35, 2400, .1); }
+  else if (kind === 'ardilla') { tone(1800, 2400, .07, .12, 'square'); setTimeout(() => audio && tone(2000, 2600, .07, .12, 'square'), 110); }
+  else if (kind === 'cruje') { noiseBurst(1.1, 500, .5); tone(160, 60, 1.1, .3, 'sawtooth'); }
+  else if (kind === 'susto') tone(300, 620, 1.6, .16, 'sine');
+  else if (kind === 'fin') tone(220, 55, 1.4, .3, 'triangle');
+}
+
+/* ---------- juego: arrastrar hacia atrás y soltar ---------- */
+let puntero = null;
+function presionar(x, y) {
+  ensureAudio();
+  if (G.fin && G.fin.t > 2.5) { reiniciar(); return; }
+  if (AUTO || G.phase !== 'aim') return;
+  puntero = { x, y };
+}
+function moverPuntero(x, y) {
+  if (!puntero) return;
+  const pa = unproject(x, y), pb = unproject(puntero.x, puntero.y);   // el arrastre, en el mundo (sirve con cualquier giro)
+  const wx = pa.x - pb.x, wy = pa.y - pb.y, len = Math.hypot(wx, wy);
+  G.power = clamp(len / 9, 0, 1);   // con un arrastre corto ya se llega al fondo de la cancha
+  if (len > .4 && wx > 0) G.yaw = Math.atan2(-wy * .5, -wx);   // hacia los lados se mueve la mitad: así se puede afinar entre una mecha y otra
+}
+function soltar() {
+  if (!puntero) return;
+  puntero = null;
+  if (G.power > .05) { G.phase = 'swing'; G.swing = 0; G.released = false; setStatus(''); }
+}
+function reiniciar() {
+  semilla = 1 + (SCENE.semilla || 0); EVENTOS.length = 0;
+  Object.assign(G, { phase: 'aim', time: 0, timer: 0, power: 0, yaw: Math.PI, swing: 0, released: false, tejo: null, smoke: [], sparks: [], flash: null, totazos: 0, cheer: 0, botAim: null,
+    globos: [], botellas: BOT.map(() => true), vidrios: [], hojitas: [], pajaros: [], tiros: 0, auch: 0, arbol: { golpes: 0, tiembla: 0, cae: 0 }, ardilla: null, fantasma: null, fin: null });
+  for (const h of ARBOL.hojas) h.caida = false;
+  newMechas();
+  setStatus(AUTO ? '' : 'arrastra hacia atrás y suelta');
+}
+const juego = {
+  titulo: 'Tejo · hecho con la calma de quien procrastina',
+  encuadre: 'auto',
+  teclas: [['R', 'reiniciar'], ['M', () => (muted ? 'activar sonido' : 'silenciar')]],
+  ayuda: 'Revienta las mechas del bocín.',
+  iniciar() { reiniciar(); draw(); },
+  paso(dt) { update(dt); draw(); },
+  presionar, mover: moverPuntero, soltar,
+  tecla(k) { if (k === 'm' || k === 'M') muted = !muted; if (k === 'r' || k === 'R') reiniciar(); },
+  hud() { return G.fin && G.fin.t > .9
+      ? { izquierda: '', derecha: '', mensaje: 'Quien tumba el árbol despierta al niño.\nY el niño nunca trae lluvia.' + (G.fin.t > 2.5 ? '\n\ntoca para volver a empezar' : ''), fin: 'perdio' }
+      : { izquierda: '', derecha: 'totazos ' + G.totazos, mensaje: G.status, fin: null }; },
+};
+
+bake();
+reiniciar();
+// video: se simula desde el segundo 0 con pasos fijos, así cualquier segundo sale siempre igual
+const PASO = 1 / 30;
+function ver(t) {
+  if (t < G.time - 1e-9) reiniciar();
+  while (G.time + PASO <= t + 1e-9) update(PASO);
+  draw();
+}
+window.__escena = { step(dt) { update(dt); draw(); }, ver, S: { get t() { return G.time; } }, EVENTOS, DUR, FPS_V, BPS, pix, W, H, juego,
+  paleta: { tierra: DIRT, greda: GREDA, ladrillo: BRICK[0], acero: STEEL, mecha: PAPER_C } };
+
+</script>
+<script>arrancarJuego();</script>
+</body>
+</html>

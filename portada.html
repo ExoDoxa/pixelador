@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portadas · Taller de píxeles</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wdth,wght@62..125,400..900&family=Big+Shoulders+Display:wght@800;900&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=JetBrains+Mono:wght@400;700&family=Silkscreen:wght@400;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root { --papel: #f4f2ec; --tinta: #141312; --gris: #6d6a64; --linea: #d8d4ca; --rojo: #e8201c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--papel); color: var(--tinta); font: 14px/1.45 "JetBrains Mono", monospace; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 100vh; }
+  .lienzo { display: flex; align-items: center; justify-content: center; padding: 24px; background:
+    linear-gradient(var(--linea) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--linea) 1px, transparent 1px) 0 0 / 24px 24px, var(--papel); }
+  canvas { max-width: 100%; max-height: calc(100vh - 48px); background: #fff; box-shadow: 0 0 0 1px var(--tinta), 10px 10px 0 var(--tinta); }
+  .panel { border-left: 2px solid var(--tinta); padding: 18px 18px 40px; overflow: auto; max-height: 100vh; background: #fff; }
+  h1 { font: 900 22px/1 "Archivo", sans-serif; font-stretch: 70%; text-transform: uppercase; letter-spacing: .01em; margin: 0 0 4px; }
+  .sub { color: var(--gris); margin: 0 0 18px; font-size: 12px; }
+  fieldset { border: 0; border-top: 2px solid var(--tinta); margin: 0 0 14px; padding: 10px 0 0; }
+  legend { font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: .08em; padding: 0 8px 0 0; }
+  label { display: block; margin: 8px 0 3px; font-size: 11px; color: var(--gris); text-transform: uppercase; letter-spacing: .06em; }
+  input[type=text], textarea, select { width: 100%; font: inherit; padding: 7px 8px; border: 1.5px solid var(--tinta); border-radius: 0; background: #fff; color: var(--tinta); }
+  textarea { resize: vertical; min-height: 58px; }
+  input[type=range] { width: 100%; accent-color: var(--tinta); }
+  .fila { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button, .boton { font: inherit; font-size: 12px; padding: 6px 9px; border: 1.5px solid var(--tinta); background: #fff; color: var(--tinta); cursor: pointer; text-align: left; }
+  .chips button:hover, .boton:hover { background: var(--tinta); color: #fff; }
+  .chips button[aria-pressed=true] { background: var(--tinta); color: #fff; }
+  .boton.fuerte { background: var(--rojo); border-color: var(--rojo); color: #fff; font-weight: 700; width: 100%; padding: 11px; text-align: center; text-transform: uppercase; letter-spacing: .06em; }
+  .boton.fuerte:hover { background: var(--tinta); border-color: var(--tinta); }
+  .copys button { display: block; width: 100%; margin-bottom: 6px; white-space: normal; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; color: var(--tinta); text-transform: none; letter-spacing: 0; font-size: 13px; }
+  :focus-visible { outline: 3px solid var(--rojo); outline-offset: 2px; }
+  @media (max-width: 760px) { .app { grid-template-columns: 1fr; } .panel { border-left: 0; border-top: 2px solid var(--tinta); max-height: none; } .lienzo { padding: 16px; } canvas { max-height: 70vh; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="lienzo"><canvas id="c" width="1080" height="1350" aria-label="Vista previa de la portada"></canvas></div>
+  <div class="panel">
+    <h1>Portadas</h1>
+    <p class="sub">La lámina que abre el post: aparece un segundo y se va.</p>
+
+    <fieldset><legend>Estilo</legend>
+      <div class="chips" id="estilos"></div>
+      <div class="fila">
+        <div><label for="fTitulo">Letra del título</label><select id="fTitulo"></select></div>
+        <div><label for="fTexto">Letra del texto</label><select id="fTexto"></select></div>
+      </div>
+      <div class="fila">
+        <div><label for="acento">Color de acento</label><input type="color" id="acento" style="width:100%;height:34px;border:1.5px solid #141312;padding:0"></div>
+        <div><label for="formato">Formato</label><select id="formato"><option value="1080x1350">4:5 · feed</option><option value="1080x1080">1:1 · cuadrado</option><option value="1080x1920">9:16 · reel</option></select></div>
+      </div>
+    </fieldset>
+
+    <fieldset><legend>Texto</legend>
+      <label for="titulo">Título</label><input type="text" id="titulo">
+      <label for="bajada">Bajada (una línea por renglón)</label><textarea id="bajada"></textarea>
+      <label for="copy">Frase de abajo</label><textarea id="copy"></textarea>
+      <label>Ideas de copy (toca una para usarla)</label>
+      <div class="chips copys" id="copys"></div>
+    </fieldset>
+
+    <fieldset><legend>Piezas</legend>
+      <label for="tamTitulo">Tamaño del título</label><input type="range" id="tamTitulo" min="60" max="100" step="1">
+      <label for="tamDio">Tamaño del diorama</label><input type="range" id="tamDio" min="40" max="100" step="1">
+      <label for="yDio">Altura del diorama</label><input type="range" id="yDio" min="-200" max="200" step="5">
+      <label class="check"><input type="checkbox" id="icono"> Icono del tejo que revienta</label>
+      <label class="check"><input type="checkbox" id="barra"> Barra de color bajo el título</label>
+      <label class="check"><input type="checkbox" id="marcas"> Marcas de registro en las esquinas</label>
+      <label class="check"><input type="checkbox" id="oscuro"> Fondo oscuro</label>
+    </fieldset>
+
+    <button class="boton fuerte" id="bajar" type="button">Descargar PNG</button>
+    <p class="sub" style="margin-top:10px">Los cambios se guardan solos en este navegador.</p>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), cv = $('c'), cx = cv.getContext('2d');
+const TITULOS = {
+  'Archivo condensada': { f: 'Archivo', peso: 900, ancho: '62%', sep: -.01, alto: .86 },
+  'Archivo negra': { f: 'Archivo', peso: 900, ancho: '100%', sep: -.03, alto: .84 },
+  'Anton': { f: 'Anton', peso: 400, ancho: '100%', sep: .005, alto: .98 },
+  'Big Shoulders': { f: 'Big Shoulders Display', peso: 900, ancho: '100%', sep: 0, alto: .9 },
+  'Bricolage': { f: 'Bricolage Grotesque', peso: 800, ancho: '100%', sep: -.035, alto: .86 },
+};
+const TEXTOS = { 'JetBrains Mono': 'JetBrains Mono', 'Space Mono': 'Space Mono', 'Silkscreen (píxel)': 'Silkscreen' };
+const ESTILOS = {
+  'Cartel': { fTitulo: 'Archivo condensada', fTexto: 'JetBrains Mono', acento: '#e8201c', oscuro: false, barra: true, marcas: true },
+  'Periódico': { fTitulo: 'Anton', fTexto: 'Space Mono', acento: '#e8201c', oscuro: false, barra: true, marcas: false },
+  'Arcade': { fTitulo: 'Archivo negra', fTexto: 'Silkscreen (píxel)', acento: '#ffcf1a', oscuro: true, barra: false, marcas: true },
+  'Gaceta': { fTitulo: 'Bricolage', fTexto: 'JetBrains Mono', acento: '#1c5fe8', oscuro: false, barra: true, marcas: true },
+};
+const COPYS = [
+  ['PÓLVORA, GREDA\nY PULSO', 'El deporte nacional se juega\ncon algo que explota.'],
+  ['AQUÍ LA PUNTERÍA\nHACE BULLA', 'Juégalo gratis: dale a la mecha.'],
+  ['SI SUENA,\nES PUNTO', 'Cuatro mechas, un bocín\ny todo el pulso que tengas.'],
+  ['EL DEPORTE\nQUE REVIENTA', 'No está dibujado: es código.\nY se puede jugar.'],
+  ['DEPORTE, PÓLVORA\nY PUNTERÍA', 'Un juego web para darle a la mecha.'],
+];
+const BASE = { titulo: 'TEJO', bajada: COPYS[0][0], copy: COPYS[0][1], ...ESTILOS.Cartel, formato: '1080x1350', tamTitulo: 82, tamDio: 78, yDio: 0, icono: true };
+let E = { ...BASE };
+try { E = { ...BASE, ...JSON.parse(localStorage.getItem('portada-tejo') || '{}') }; } catch {}
+const guardar = () => { try { localStorage.setItem('portada-tejo', JSON.stringify(E)); } catch {} };
+const diorama = new Image(); diorama.src = 'portada/tejo-diorama.png'; diorama.onload = () => pintar();
+
+// icono: el tejo de acero y el estallido, dibujados en una rejilla chica y ampliados sin suavizar (pixel art)
+function icono(color) {
+  const n = 46, g = document.createElement('canvas'); g.width = g.height = n; const k = g.getContext('2d'), d = k.createImageData(n, n);
+  const pon = (x, y, c) => { if (x < 0 || y < 0 || x >= n || y >= n) return; const i = (y * n + x) * 4; d.data[i] = c[0]; d.data[i + 1] = c[1]; d.data[i + 2] = c[2]; d.data[i + 3] = 255; };
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), col = hex(color), cxp = 23, cyp = 23;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {       // estallido de 11 puntas desiguales
+    const dx = x - cxp, dy = y - cyp, a = Math.atan2(dy, dx), r = Math.hypot(dx, dy), p = (a / (Math.PI * 2) + 1) % 1 * 11, f = Math.abs(p - Math.round(p));
+    const largo = [22, 15, 20, 13, 22, 16, 19, 13, 21, 15, 18][Math.round(p) % 11];
+    if (r < 9 + (largo - 9) * Math.max(0, 1 - f * 3.4)) pon(x, y, col);
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {       // halo blanco y el disco, visto en tres cuartos
+    const dx = (x - cxp) / 11.5, dy = (y - cyp + 1) / 6.5, e = dx * dx + dy * dy, dy2 = (y - cyp - 2) / 6.5, e2 = dx * dx + dy2 * dy2;
+    if (e < 1.5 || e2 < 1.5) pon(x, y, [255, 255, 255]);
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = (x - cxp) / 10, dy = (y - cyp + 1) / 5, e = dx * dx + dy * dy, dy2 = (y - cyp - 2) / 5, e2 = dx * dx + dy2 * dy2;
+    if (e2 < 1 && e >= 1) pon(x, y, (x + y) % 2 ? [70, 72, 82] : [52, 54, 64]);                                   // canto
+    if (e < 1) pon(x, y, e > .78 ? [40, 40, 48] : dx - dy * .6 < -.25 ? [232, 234, 240] : dx - dy * .6 < .35 ? [176, 180, 190] : [120, 124, 136]);
+    if (e < 1.18 && e >= 1 && e2 >= 1 || e2 < 1.18 && e2 >= 1 && e >= 1) pon(x, y, [20, 19, 18]);
+  }
+  k.putImageData(d, 0, 0); return g;
+}
+function pintar() {
+  const [W, H] = E.formato.split('x').map(Number); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const tinta = E.oscuro ? '#f4f2ec' : '#141312', papel = E.oscuro ? '#141312' : '#ffffff', T = TITULOS[E.fTitulo] || TITULOS['Archivo condensada'], ft = TEXTOS[E.fTexto] || 'JetBrains Mono';
+  cx.fillStyle = papel; cx.fillRect(0, 0, W, H);
+  const mx = Math.round(W * .135), ancho = W - mx * 2, alto9 = H > 1500;
+  let y = Math.round(H * (alto9 ? .15 : .105));
+  if (E.marcas) {                                  // cruces de registro
+    cx.strokeStyle = tinta; cx.lineWidth = 3; const m = 62, l = 22;
+    for (const [px, py] of [[m, m], [W - m, m], [m, H - m], [W - m, H - m]]) { cx.beginPath(); cx.moveTo(px - l, py); cx.lineTo(px + l, py); cx.moveTo(px, py - l); cx.lineTo(px, py + l); cx.stroke(); }
+  }
+  const fuente = (peso, tam, fam, anc) => { cx.font = `${peso} ${tam}px "${fam}"`; try { cx.fontStretch = anc && anc !== '100%' ? 'extra-condensed' : 'normal'; } catch {} };
+  const sep = (px) => { try { cx.letterSpacing = px + 'px'; } catch {} };
+  cx.textBaseline = 'alphabetic'; cx.fillStyle = tinta;
+  // título: tan grande como quepa, dejando sitio para el icono
+  const sitio = ancho * (E.icono ? .7 : 1) * (E.tamTitulo / 82);
+  let tam = 400; fuente(T.peso, tam, T.f, T.ancho); sep(tam * T.sep);
+  tam = Math.min(Math.floor(tam * sitio / Math.max(1, cx.measureText(E.titulo).width)), Math.round(H * .3));
+  fuente(T.peso, tam, T.f, T.ancho); sep(tam * T.sep);
+  const wt = cx.measureText(E.titulo).width, capT = tam * .72 * (T.alto / .86);
+  y += capT; cx.fillText(E.titulo, mx - tam * .03, y);
+  if (E.icono) { const s = Math.round(Math.min(ancho - wt - 6, capT * 1.35) / 46) * 46, ic = icono(E.acento); cx.imageSmoothingEnabled = false; cx.drawImage(ic, Math.round(mx + wt + (ancho - wt - s) / 2 + 4), Math.round(y - capT * .5 - s / 2), s, s); }
+  y += Math.round(tam * .1);
+  if (E.barra) { cx.fillStyle = E.acento; cx.fillRect(mx, y, Math.round(wt * .86), Math.round(tam * .055)); y += Math.round(tam * .055); cx.fillStyle = tinta; }
+  // bajada
+  const lineas = E.bajada.split('\n').filter(Boolean);
+  let tb = Math.round(tam * .34); fuente(T.peso, tb, T.f, T.ancho); sep(tb * T.sep);
+  const masAncha = Math.max(1, ...lineas.map(l => cx.measureText(l).width)); if (masAncha > ancho) tb = Math.floor(tb * ancho / masAncha);
+  fuente(T.peso, tb, T.f, T.ancho); sep(tb * T.sep); y += Math.round(tb * .28);
+  for (const l of lineas) { y += Math.round(tb * .92); cx.fillText(l, mx - tb * .02, y); }
+  // frase de abajo, en letra de máquina
+  const tc = Math.round(W * (ft === 'Silkscreen' ? .029 : .034)); fuente(400, tc, ft); sep(0); y += Math.round(tc * .7);
+  for (const l of E.copy.split('\n').filter(Boolean)) { y += Math.round(tc * 1.38); cx.fillText(l, mx, y); }
+  // diorama: en múltiplos enteros de su píxel para que no se emborrone
+  if (diorama.complete && diorama.naturalWidth) {
+    const libre = H - y - Math.round(H * .07), k0 = Math.min(W * .8 / diorama.naturalWidth, libre / diorama.naturalHeight) * E.tamDio / 78;
+    const k = Math.max(.25, Math.round(k0 * 4) / 4), dw = diorama.naturalWidth * k, dh = diorama.naturalHeight * k;
+    cx.imageSmoothingEnabled = false; cx.drawImage(diorama, Math.round((W - dw) / 2), Math.round(y + (libre - dh) / 2 + H * .02 + Number(E.yDio)), dw, dh);
+  }
+}
+// panel
+for (const n in TITULOS) $('fTitulo').add(new Option(n, n));
+for (const n in TEXTOS) $('fTexto').add(new Option(n, n));
+for (const n in ESTILOS) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.onclick = () => { Object.assign(E, ESTILOS[n]); llenar(); cambio(); }; $('estilos').append(b); }
+COPYS.forEach(([a, b2]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = a.replace('\n', ' ') + ' — ' + b2.replace('\n', ' '); b.onclick = () => { E.bajada = a; E.copy = b2; llenar(); cambio(); }; $('copys').append(b); });
+const CAMPOS = ['titulo', 'bajada', 'copy', 'fTitulo', 'fTexto', 'acento', 'formato', 'tamTitulo', 'tamDio', 'yDio'], CHECKS = ['icono', 'barra', 'marcas', 'oscuro'];
+function llenar() { for (const c of CAMPOS) $(c).value = E[c]; for (const c of CHECKS) $(c).checked = !!E[c]; }
+function cambio() { guardar(); pintar(); }
+for (const c of CAMPOS) $(c).addEventListener('input', () => { E[c] = $(c).value; cambio(); });
+for (const c of CHECKS) $(c).addEventListener('change', () => { E[c] = $(c).checked; cambio(); });
+$('bajar').onclick = () => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'portada-' + E.titulo.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + E.formato + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
+llenar(); pintar();
+if (document.fonts) { document.fonts.ready.then(pintar); document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', pintar);
+  for (const n in TITULOS) document.fonts.load(`${TITULOS[n].peso} 40px "${TITULOS[n].f}"`).then(pintar).catch(() => {});
+  for (const n in TEXTOS) document.fonts.load(`400 20px "${TEXTOS[n]}"`).then(pintar).catch(() => {}); }
+</script>
+</body>
+</html>
