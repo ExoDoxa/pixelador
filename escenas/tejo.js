@@ -92,6 +92,23 @@ function bakeWall() {
   }
   for (let x = w.x0; x <= w.x1; x += ST) for (let y = w.y0; y <= w.y1; y += ST) paint(x, y, w.z1, brickAt(y, x * 2, 3)[0], 3.3); // corona
   for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 5); paint(x, w.y1, z, c2, l2 + .8); } // canto
+  // la espalda del muro y el otro canto: solo se ven si la cámara da la vuelta
+  for (let y = w.y0; y <= w.y1; y += ST) for (let z = 0; z <= w.z1; z += ST) { const [col, lv] = brickAt(y + 7, z, 2); paint(w.x0, y, z, col, lv - .3); }
+  for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 6); paint(x, w.y0, z, c2, l2 + .2); }
+  gatico();
+}
+// easter egg: detrás del muro vive un gato. Solo se ve si se gira la cámara.
+function gatico() {
+  const x = WALL.x0 - .75, y = 1.3, pel = [214, 138, 58], pecho = [244, 226, 196];
+  const bola = (dx, dy, z, r, c) => sphere(x + dx, y + dy, z, r, c, 'solid');
+  bola(0, 0, .3, .34, pel); bola(.08, 0, .52, .27, pel); bola(-.12, 0, .48, .17, pecho);        // cuerpo sentado y pecho
+  bola(-.08, 0, .86, .22, pel);                                                                   // cabeza, mirando hacia afuera del muro
+  for (const s2 of [-1, 1]) { bola(-.06, s2 * .13, 1.06, .07, pel); bola(-.06, s2 * .13, 1.12, .045, pel); } // orejas
+  for (const s2 of [-1, 1]) bola(-.27, s2 * .08, .9, .035, [30, 30, 34]);                         // ojos
+  bola(-.29, 0, .82, .03, [230, 120, 130]);                                                       // nariz
+  capsule([x + .3, y + .1, .12], [x + .55, y + .35, .5], .07, .05, () => pel, 'solid');           // cola
+  capsule([x + .55, y + .35, .5], [x + .5, y + .45, .78], .05, .04, () => pel, 'solid');
+  castShadow(x, y, .3, .42);
 }
 
 function bakeBox() {
@@ -192,7 +209,8 @@ function setStatus(t) { if (t && t !== G.status) EVENTOS.push({ t: G.time, tipo:
 /* ---------- lanzamiento ---------- */
 // La mira se piensa en pantalla: lo que el jugador ve bajo la marca es a lo que le tira.
 // Un punto del piso y otro a altura z caen en el mismo píxel si el de arriba está VISTA·z más adelante en x e y.
-const VISTA = 1.2247;
+// (con la cámara de siempre VISTA = 1.2247 en x y en y; con otra altura o giro, el vector cambia)
+const VISTA = COS / (SIN * R2), [VX, VY] = desgirar(VISTA, VISTA), V2 = VX * VX + VY * VY;
 const OBJETIVOS = [
   { x: -4.3, y: -3.0, z0: 0, alto: 2.4, radio: .6 },                                   // el vecino, de pies a cabeza
   { x: -2.95, y: -3.55, z0: 0, alto: .95, radio: .6 },                                  // la canasta de botellas
@@ -202,12 +220,12 @@ const OBJETIVOS = [
 function targetFromAim() {
   const d = 5 + G.power * 12, gx = THROW.x + Math.cos(G.yaw) * d, gy = THROW.y + Math.sin(G.yaw) * d;
   // la cara inclinada de greda: el punto de la cara que se ve en ese mismo píxel
-  const fx = (gx + VISTA * K * XF) / (1 + VISTA * K), fz = faceZ(fx), fy = gy + VISTA * fz;
+  const fx = (gx + VX * K * XF) / (1 + VX * K), fz = faceZ(fx), fy = gy + VY * fz;
   if (fx <= XF && fx >= XB && Math.abs(fy) <= HALF) return { x: fx, y: fy, z: fz };
   for (const o of OBJETIVOS) {
     if (o.arbol && G.arbol.golpes >= 6) continue;
-    const z = clamp(((o.x - gx) + (o.y - gy)) / (2 * VISTA), o.z0, o.alto);       // la altura del objeto que queda bajo la marca
-    if (Math.hypot(gx + VISTA * z - o.x, gy + VISTA * z - o.y) < o.radio) return { x: o.x, y: o.y, z: Math.max(.35, z), cosa: true };
+    const z = clamp(((o.x - gx) * VX + (o.y - gy) * VY) / V2, o.z0, o.alto);       // la altura del objeto que queda bajo la marca
+    if (Math.hypot(gx + VX * z - o.x, gy + VY * z - o.y) < o.radio) return { x: o.x, y: o.y, z: Math.max(.35, z), cosa: true, o };
   }
   return { x: gx, y: gy, z: 0 };
 }
@@ -547,6 +565,14 @@ function drawAimDots() {
     for (let a2 = 0; a2 < 6.283; a2 += .1) { const ax = x + Math.cos(a2) * .36, ay = y + Math.sin(a2) * .36, p = project(ax, ay, zEn(ax, ay)); px(p.sx + dx, p.sy + dy, c); }
     for (let d = -.2; d <= .2; d += .04) { let p = project(x + d, y, zEn(x + d, y)); px(p.sx + dx, p.sy + dy, c); p = project(x, y + d, zEn(x, y + d)); px(p.sx + dx, p.sy + dy, c); }
   };
+  if (tg.cosa) { // contra una cosa (el árbol, el vecino, las botellas): una mira de pie, a la altura donde va a pegar
+    const p = project(tg.x, tg.y, tg.z), cx = Math.round(p.sx), cy = Math.round(p.sy), late = Math.floor(G.time * 4) % 2;
+    const r = 5 + late;
+    for (let a2 = 0; a2 < 6.283; a2 += .05) { const qx = cx + Math.cos(a2) * r, qy = cy + Math.sin(a2) * r; px(qx + 1, qy + 1, INK); px(qx, qy, PAPER); }
+    for (let d = 2; d <= r + 3; d++) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { px(cx + ux * d + 1, cy + uy * d + 1, INK); px(cx + ux * d, cy + uy * d, PAPER); }
+    px(cx, cy, SIGNAL);
+    return;
+  }
   marca(INK, 1, 1); marca(INK, 0, 1); marca(INK, 1, 0); marca(PAPER, 0, 0);
 }
 

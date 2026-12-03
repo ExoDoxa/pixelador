@@ -5,6 +5,7 @@
 // Cambios propios: lienzo configurable (vertical), figuras con volumen (ruana), sombrero, desvanecido tramado (fadeCut),
 // núcleo en Rust, mallas, y la cámara y el color abiertos:
 //   giro: 0..3   cuartos de vuelta alrededor del diorama (verlo desde cada esquina)
+//   yaw: -45     grados extra de giro, libres (con -45 la cancha del tejo queda de frente)
 //   espejo: 1    cambia de mano la vista (el lado izquierdo pasa a la derecha)
 //   elev: 30     altura de la cámara en grados (10 = a ras del piso, 30 = la de siempre, 75 = casi desde arriba)
 //   gama: 'noche'  paleta de paletas.js     fondo: '#101010'  cualquier color de fondo
@@ -13,21 +14,20 @@ const W = SCENE.w || 360, H = SCENE.h || 280, S = SCENE.s || 10;
 let fadeCut = 0; // 0..1: fracción de píxeles que una esfera deja sin dibujar (humo que se va)
 const ELEV = Math.max(8, Math.min(82, SCENE.elev == null ? 30 : +SCENE.elev)) * Math.PI / 180;
 const SIN = Math.sin(ELEV), COS = Math.cos(ELEV), R2 = Math.SQRT2;
-const GIRO = ((Math.round(+SCENE.giro || 0) % 4) + 4) % 4, VISTA_ESPEJO = !!+SCENE.espejo;
-// de coordenadas del mundo a coordenadas de la cámara (y de vuelta): solo cuartos de vuelta y un espejo,
-// así las cajas siguen alineadas con los ejes y se ven siempre tres caras
+// giro: cuartos de vuelta (0..3); yaw: grados extra, libres (-45 = la cancha de frente, detrás de quien lanza)
+const ANG = ((+SCENE.giro || 0) * 90 + (+SCENE.yaw || 0)) * Math.PI / 180, GC = Math.cos(ANG), GS = Math.sin(ANG);
+const VISTA_ESPEJO = !!+SCENE.espejo;
+// de coordenadas del mundo a coordenadas de la cámara (y de vuelta)
 function girar(x, y) {
-  let a = x, b = y;
-  if (GIRO === 1) { a = y; b = -x; } else if (GIRO === 2) { a = -x; b = -y; } else if (GIRO === 3) { a = -y; b = x; }
+  const a = x * GC + y * GS, b = -x * GS + y * GC;
   return VISTA_ESPEJO ? [b, a] : [a, b];
 }
 function desgirar(a, b) {
   if (VISTA_ESPEJO) { const t = a; a = b; b = t; }
-  if (GIRO === 1) return [-b, a];
-  if (GIRO === 2) return [-a, -b];
-  if (GIRO === 3) return [b, -a];
-  return [a, b];
+  return [a * GC - b * GS, a * GS + b * GC];
 }
+// hacia dónde queda la cámara, sobre el piso del mundo (sirve para saber qué caras se ven)
+const HACIA_CAM = desgirar(1, 1);
 // paleta: paletas.js (si no se cargó, la original)
 const GAMAS = window.PIXELADOR_GAMAS || {};
 const GAMA = Object.assign({
@@ -177,12 +177,8 @@ function capsule(a, b, r0, r1, colorOf, mode) {
 }
 function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
   const ramp = rampOf(c);
-  { // la caja se pasa a coordenadas de la cámara: así se pintan siempre las tres caras que se ven
-    const [a0, b0] = girar(x0, y0), [a1, b1] = girar(x1, y1);
-    x0 = Math.min(a0, a1); x1 = Math.max(a0, a1); y0 = Math.min(b0, b1); y1 = Math.max(b0, b1);
-  }
   const paint = (x, y, z, base, grain) => {
-    const p = proyectarCam(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+    const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
     if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
     if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
     const i = iy * W + ix;
@@ -194,8 +190,11 @@ function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
   for (let a = x0; a <= x1; a += step) for (let b = y0; b <= y1; b += step) {
     paint(a, b, z1, 3.4, longX ? noise(a * .8 + seed, b * 9) : noise(a * 9, b * .8 + seed));
   }
-  for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, y1, b, 2.3, noise(a * .8 + seed, b * 9));
-  for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(x1, a, b, 1.2, noise(a * .8 + seed, b * 9));
+  // caras de los lados: solo las que miran a la cámara. La que queda a la izquierda de la pantalla recibe más luz.
+  const luzCara = (nx, ny) => { const [a, b] = girar(nx, ny); return 1.75 - .55 * (a - b); };
+  const [cx, cy] = HACIA_CAM, yc = cy > 1e-6 ? y1 : cy < -1e-6 ? y0 : null, xc = cx > 1e-6 ? x1 : cx < -1e-6 ? x0 : null;
+  if (yc !== null) { const l = luzCara(0, Math.sign(cy)); for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, yc, b, l, noise(a * .8 + seed, b * 9)); }
+  if (xc !== null) { const l = luzCara(Math.sign(cx), 0); for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(xc, a, b, l, noise(a * .8 + seed, b * 9)); }
 }
 function castShadow(x, y, z, r, strength = 1, dither = .4) {
   const p = proyectarSombra(x, y, z);

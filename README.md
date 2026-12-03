@@ -56,6 +56,7 @@ Se cambian en el editor o en `ajustes/<escena>.json`:
 | Opción | Valores | Qué hace |
 |---|---|---|
 | `giro` | `0` a `3` | Cuartos de vuelta alrededor del diorama: verlo desde cada esquina. |
+| `yaw` | grados, p. ej. `-45` | Giro libre. Con `-45` la cancha del tejo queda de frente, detrás de quien lanza. |
 | `espejo` | `0` o `1` | Cambia de mano la vista. El texto pintado en el mundo también sale al revés. |
 | `elev` | `8` a `82` (por defecto `30`) | Altura de la cámara en grados. `14` es casi a ras del piso, `60` es desde arriba. |
 | `gama` | `original`, `noche`, `panela`, `riso`, `terminal` | Paleta de `paletas.js`. Las tres últimas reducen el diorama a pocas tintas con tramado Bayer. |
@@ -122,3 +123,7 @@ Escribe `exportados/tejo/index.html`: se abre con doble clic, sin servidor ni in
 - ZzFX (Frank Force) y ZzFXM (Keith Clark), MIT, en `musica/vendor/` con sus licencias.
 - La música de Pixel Plays, generada con Suno, **no** está incluida ni se usa.
 - Código propio: MIT, © 2026 EXODOXA (Lisandro Velásquez Sarasty). Ver `LICENSE`, que también conserva el aviso de Pixel Plays.
+
+## Vistas del juego exportado
+
+El botón **vista** (tecla V) del juego pasa por cinco vistas, todas jugables: clásica, detrás del tejero, desde arriba, espejo y «¿y atrás?» (hay alguien escondido detrás del muro). El botón **color** (tecla C) cambia la paleta. Un enlace puede abrir el juego ya en una: `index.html?vista=1&gama=noche`.

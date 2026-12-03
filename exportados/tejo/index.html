@@ -43,9 +43,19 @@
 // Página del juego: cambiar la vista (lado de la cámara) y la paleta sin salir del juego.
 // Los valores van en la dirección (?giro=2&gama=noche), así un enlace puede abrir el juego ya en una vista.
 // También sirven  ?espejo=1  ?elev=60  ?fondo=ff0066
+// vistas con nombre: el botón "vista" pasa por estas, en orden. Todas se pueden jugar.
+const PIXELADOR_VISTAS = [
+  { nombre: 'clásica' },
+  { nombre: 'detrás del tejero', yaw: -45, elev: 36 },
+  { nombre: 'desde arriba', elev: 64 },
+  { nombre: 'espejo', espejo: 1 },
+  { nombre: '¿y atrás?', giro: 2 },
+];
 function pixeladorDesdeURL(scene) {
   const q = new URLSearchParams(location.search);
-  for (const k of ['giro', 'espejo', 'elev']) if (q.has(k) && !isNaN(+q.get(k))) scene[k] = +q.get(k);
+  const v = PIXELADOR_VISTAS[+q.get('vista')];
+  if (v) { for (const k of ['giro', 'yaw', 'elev', 'espejo']) delete scene[k]; Object.assign(scene, v); delete scene.nombre; scene.vista = +q.get('vista'); }
+  for (const k of ['giro', 'yaw', 'espejo', 'elev']) if (q.has(k) && !isNaN(+q.get(k))) scene[k] = +q.get(k);
   if (/^\w+$/.test(q.get('gama') || '')) scene.gama = q.get('gama');
   if (/^#?[\da-f]{6}$/i.test(q.get('fondo') || '')) scene.fondo = '#' + q.get('fondo').replace('#', '');
   return scene;
@@ -53,7 +63,13 @@ function pixeladorDesdeURL(scene) {
 (() => {
   const ir = (k, v) => { const q = new URLSearchParams(location.search); q.set(k, v); location.search = q.toString(); };
   const sc = () => window.PP_SCENE || {};
-  const vista = () => ir('giro', ((+sc().giro || 0) + 1) % 4);
+  const vista = () => { const q = new URLSearchParams(location.search); ['giro', 'yaw', 'elev', 'espejo'].forEach(k => q.delete(k)); q.set('vista', ((+sc().vista || 0) + 1) % PIXELADOR_VISTAS.length); location.search = q.toString(); };
+  // el botón dice en qué vista y en qué color está
+  addEventListener('load', () => {
+    const v = PIXELADOR_VISTAS[+sc().vista || 0], g = (window.PIXELADOR_GAMAS || {})[sc().gama || 'original'];
+    if (b('vistaBtn')) b('vistaBtn').textContent = 'vista: ' + (v ? v.nombre : 'clásica');
+    if (b('colorBtn')) b('colorBtn').textContent = 'color: ' + (g && g.nombre ? g.nombre.toLowerCase() : 'original');
+  });
   const color = () => {
     const nombres = Object.keys(window.PIXELADOR_GAMAS || { original: 1 });
     ir('gama', nombres[(nombres.indexOf(sc().gama || 'original') + 1) % nombres.length]);
@@ -133,6 +149,7 @@ window.PIXELADOR_GAMAS = {
 // Cambios propios: lienzo configurable (vertical), figuras con volumen (ruana), sombrero, desvanecido tramado (fadeCut),
 // núcleo en Rust, mallas, y la cámara y el color abiertos:
 //   giro: 0..3   cuartos de vuelta alrededor del diorama (verlo desde cada esquina)
+//   yaw: -45     grados extra de giro, libres (con -45 la cancha del tejo queda de frente)
 //   espejo: 1    cambia de mano la vista (el lado izquierdo pasa a la derecha)
 //   elev: 30     altura de la cámara en grados (10 = a ras del piso, 30 = la de siempre, 75 = casi desde arriba)
 //   gama: 'noche'  paleta de paletas.js     fondo: '#101010'  cualquier color de fondo
@@ -141,21 +158,20 @@ const W = SCENE.w || 360, H = SCENE.h || 280, S = SCENE.s || 10;
 let fadeCut = 0; // 0..1: fracción de píxeles que una esfera deja sin dibujar (humo que se va)
 const ELEV = Math.max(8, Math.min(82, SCENE.elev == null ? 30 : +SCENE.elev)) * Math.PI / 180;
 const SIN = Math.sin(ELEV), COS = Math.cos(ELEV), R2 = Math.SQRT2;
-const GIRO = ((Math.round(+SCENE.giro || 0) % 4) + 4) % 4, VISTA_ESPEJO = !!+SCENE.espejo;
-// de coordenadas del mundo a coordenadas de la cámara (y de vuelta): solo cuartos de vuelta y un espejo,
-// así las cajas siguen alineadas con los ejes y se ven siempre tres caras
+// giro: cuartos de vuelta (0..3); yaw: grados extra, libres (-45 = la cancha de frente, detrás de quien lanza)
+const ANG = ((+SCENE.giro || 0) * 90 + (+SCENE.yaw || 0)) * Math.PI / 180, GC = Math.cos(ANG), GS = Math.sin(ANG);
+const VISTA_ESPEJO = !!+SCENE.espejo;
+// de coordenadas del mundo a coordenadas de la cámara (y de vuelta)
 function girar(x, y) {
-  let a = x, b = y;
-  if (GIRO === 1) { a = y; b = -x; } else if (GIRO === 2) { a = -x; b = -y; } else if (GIRO === 3) { a = -y; b = x; }
+  const a = x * GC + y * GS, b = -x * GS + y * GC;
   return VISTA_ESPEJO ? [b, a] : [a, b];
 }
 function desgirar(a, b) {
   if (VISTA_ESPEJO) { const t = a; a = b; b = t; }
-  if (GIRO === 1) return [-b, a];
-  if (GIRO === 2) return [-a, -b];
-  if (GIRO === 3) return [b, -a];
-  return [a, b];
+  return [a * GC - b * GS, a * GS + b * GC];
 }
+// hacia dónde queda la cámara, sobre el piso del mundo (sirve para saber qué caras se ven)
+const HACIA_CAM = desgirar(1, 1);
 // paleta: paletas.js (si no se cargó, la original)
 const GAMAS = window.PIXELADOR_GAMAS || {};
 const GAMA = Object.assign({
@@ -305,12 +321,8 @@ function capsule(a, b, r0, r1, colorOf, mode) {
 }
 function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
   const ramp = rampOf(c);
-  { // la caja se pasa a coordenadas de la cámara: así se pintan siempre las tres caras que se ven
-    const [a0, b0] = girar(x0, y0), [a1, b1] = girar(x1, y1);
-    x0 = Math.min(a0, a1); x1 = Math.max(a0, a1); y0 = Math.min(b0, b1); y1 = Math.max(b0, b1);
-  }
   const paint = (x, y, z, base, grain) => {
-    const p = proyectarCam(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
+    const p = project(x, y, z), ix = p.sx | 0, iy = p.sy | 0;
     if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
     if (fadeCut && bayerAt(ix, iy) < fadeCut) return;
     const i = iy * W + ix;
@@ -322,8 +334,11 @@ function box(x0, y0, z0, x1, y1, z1, c, seed = 0) {
   for (let a = x0; a <= x1; a += step) for (let b = y0; b <= y1; b += step) {
     paint(a, b, z1, 3.4, longX ? noise(a * .8 + seed, b * 9) : noise(a * 9, b * .8 + seed));
   }
-  for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, y1, b, 2.3, noise(a * .8 + seed, b * 9));
-  for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(x1, a, b, 1.2, noise(a * .8 + seed, b * 9));
+  // caras de los lados: solo las que miran a la cámara. La que queda a la izquierda de la pantalla recibe más luz.
+  const luzCara = (nx, ny) => { const [a, b] = girar(nx, ny); return 1.75 - .55 * (a - b); };
+  const [cx, cy] = HACIA_CAM, yc = cy > 1e-6 ? y1 : cy < -1e-6 ? y0 : null, xc = cx > 1e-6 ? x1 : cx < -1e-6 ? x0 : null;
+  if (yc !== null) { const l = luzCara(0, Math.sign(cy)); for (let a = x0; a <= x1; a += step) for (let b = z0; b <= z1; b += step) paint(a, yc, b, l, noise(a * .8 + seed, b * 9)); }
+  if (xc !== null) { const l = luzCara(Math.sign(cx), 0); for (let a = y0; a <= y1; a += step) for (let b = z0; b <= z1; b += step) paint(xc, a, b, l, noise(a * .8 + seed, b * 9)); }
 }
 function castShadow(x, y, z, r, strength = 1, dither = .4) {
   const p = proyectarSombra(x, y, z);
@@ -1292,6 +1307,23 @@ function bakeWall() {
   }
   for (let x = w.x0; x <= w.x1; x += ST) for (let y = w.y0; y <= w.y1; y += ST) paint(x, y, w.z1, brickAt(y, x * 2, 3)[0], 3.3); // corona
   for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 5); paint(x, w.y1, z, c2, l2 + .8); } // canto
+  // la espalda del muro y el otro canto: solo se ven si la cámara da la vuelta
+  for (let y = w.y0; y <= w.y1; y += ST) for (let z = 0; z <= w.z1; z += ST) { const [col, lv] = brickAt(y + 7, z, 2); paint(w.x0, y, z, col, lv - .3); }
+  for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 6); paint(x, w.y0, z, c2, l2 + .2); }
+  gatico();
+}
+// easter egg: detrás del muro vive un gato. Solo se ve si se gira la cámara.
+function gatico() {
+  const x = WALL.x0 - .75, y = 1.3, pel = [214, 138, 58], pecho = [244, 226, 196];
+  const bola = (dx, dy, z, r, c) => sphere(x + dx, y + dy, z, r, c, 'solid');
+  bola(0, 0, .3, .34, pel); bola(.08, 0, .52, .27, pel); bola(-.12, 0, .48, .17, pecho);        // cuerpo sentado y pecho
+  bola(-.08, 0, .86, .22, pel);                                                                   // cabeza, mirando hacia afuera del muro
+  for (const s2 of [-1, 1]) { bola(-.06, s2 * .13, 1.06, .07, pel); bola(-.06, s2 * .13, 1.12, .045, pel); } // orejas
+  for (const s2 of [-1, 1]) bola(-.27, s2 * .08, .9, .035, [30, 30, 34]);                         // ojos
+  bola(-.29, 0, .82, .03, [230, 120, 130]);                                                       // nariz
+  capsule([x + .3, y + .1, .12], [x + .55, y + .35, .5], .07, .05, () => pel, 'solid');           // cola
+  capsule([x + .55, y + .35, .5], [x + .5, y + .45, .78], .05, .04, () => pel, 'solid');
+  castShadow(x, y, .3, .42);
 }
 
 function bakeBox() {
@@ -1392,7 +1424,8 @@ function setStatus(t) { if (t && t !== G.status) EVENTOS.push({ t: G.time, tipo:
 /* ---------- lanzamiento ---------- */
 // La mira se piensa en pantalla: lo que el jugador ve bajo la marca es a lo que le tira.
 // Un punto del piso y otro a altura z caen en el mismo píxel si el de arriba está VISTA·z más adelante en x e y.
-const VISTA = 1.2247;
+// (con la cámara de siempre VISTA = 1.2247 en x y en y; con otra altura o giro, el vector cambia)
+const VISTA = COS / (SIN * R2), [VX, VY] = desgirar(VISTA, VISTA), V2 = VX * VX + VY * VY;
 const OBJETIVOS = [
   { x: -4.3, y: -3.0, z0: 0, alto: 2.4, radio: .6 },                                   // el vecino, de pies a cabeza
   { x: -2.95, y: -3.55, z0: 0, alto: .95, radio: .6 },                                  // la canasta de botellas
@@ -1402,12 +1435,12 @@ const OBJETIVOS = [
 function targetFromAim() {
   const d = 5 + G.power * 12, gx = THROW.x + Math.cos(G.yaw) * d, gy = THROW.y + Math.sin(G.yaw) * d;
   // la cara inclinada de greda: el punto de la cara que se ve en ese mismo píxel
-  const fx = (gx + VISTA * K * XF) / (1 + VISTA * K), fz = faceZ(fx), fy = gy + VISTA * fz;
+  const fx = (gx + VX * K * XF) / (1 + VX * K), fz = faceZ(fx), fy = gy + VY * fz;
   if (fx <= XF && fx >= XB && Math.abs(fy) <= HALF) return { x: fx, y: fy, z: fz };
   for (const o of OBJETIVOS) {
     if (o.arbol && G.arbol.golpes >= 6) continue;
-    const z = clamp(((o.x - gx) + (o.y - gy)) / (2 * VISTA), o.z0, o.alto);       // la altura del objeto que queda bajo la marca
-    if (Math.hypot(gx + VISTA * z - o.x, gy + VISTA * z - o.y) < o.radio) return { x: o.x, y: o.y, z: Math.max(.35, z), cosa: true };
+    const z = clamp(((o.x - gx) * VX + (o.y - gy) * VY) / V2, o.z0, o.alto);       // la altura del objeto que queda bajo la marca
+    if (Math.hypot(gx + VX * z - o.x, gy + VY * z - o.y) < o.radio) return { x: o.x, y: o.y, z: Math.max(.35, z), cosa: true, o };
   }
   return { x: gx, y: gy, z: 0 };
 }
@@ -1747,6 +1780,14 @@ function drawAimDots() {
     for (let a2 = 0; a2 < 6.283; a2 += .1) { const ax = x + Math.cos(a2) * .36, ay = y + Math.sin(a2) * .36, p = project(ax, ay, zEn(ax, ay)); px(p.sx + dx, p.sy + dy, c); }
     for (let d = -.2; d <= .2; d += .04) { let p = project(x + d, y, zEn(x + d, y)); px(p.sx + dx, p.sy + dy, c); p = project(x, y + d, zEn(x, y + d)); px(p.sx + dx, p.sy + dy, c); }
   };
+  if (tg.cosa) { // contra una cosa (el árbol, el vecino, las botellas): una mira de pie, a la altura donde va a pegar
+    const p = project(tg.x, tg.y, tg.z), cx = Math.round(p.sx), cy = Math.round(p.sy), late = Math.floor(G.time * 4) % 2;
+    const r = 5 + late;
+    for (let a2 = 0; a2 < 6.283; a2 += .05) { const qx = cx + Math.cos(a2) * r, qy = cy + Math.sin(a2) * r; px(qx + 1, qy + 1, INK); px(qx, qy, PAPER); }
+    for (let d = 2; d <= r + 3; d++) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { px(cx + ux * d + 1, cy + uy * d + 1, INK); px(cx + ux * d, cy + uy * d, PAPER); }
+    px(cx, cy, SIGNAL);
+    return;
+  }
   marca(INK, 1, 1); marca(INK, 0, 1); marca(INK, 1, 0); marca(PAPER, 0, 0);
 }
 
