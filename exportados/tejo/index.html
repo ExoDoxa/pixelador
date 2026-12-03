@@ -1310,20 +1310,31 @@ function bakeWall() {
   // la espalda del muro y el otro canto: solo se ven si la cámara da la vuelta
   for (let y = w.y0; y <= w.y1; y += ST) for (let z = 0; z <= w.z1; z += ST) { const [col, lv] = brickAt(y + 7, z, 2); paint(w.x0, y, z, col, lv - .3); }
   for (let x = w.x0; x <= w.x1; x += ST) for (let z = 0; z <= w.z1; z += ST) { const [c2, l2] = brickAt(x * 3, z, 6); paint(x, w.y0, z, c2, l2 + .2); }
-  gatico();
+  castShadow(GATO.x, GATO.y, .3, .42);   // la sombra del gato queda horneada; el gato se dibuja en cada cuadro
 }
-// easter egg: detrás del muro vive un gato. Solo se ve si se gira la cámara.
-function gatico() {
-  const x = WALL.x0 - .75, y = 1.3, pel = [214, 138, 58], pecho = [244, 226, 196];
-  const bola = (dx, dy, z, r, c) => sphere(x + dx, y + dy, z, r, c, 'solid');
-  bola(0, 0, .3, .34, pel); bola(.08, 0, .52, .27, pel); bola(-.12, 0, .48, .17, pecho);        // cuerpo sentado y pecho
-  bola(-.08, 0, .86, .22, pel);                                                                   // cabeza, mirando hacia afuera del muro
-  for (const s2 of [-1, 1]) { bola(-.06, s2 * .13, 1.06, .07, pel); bola(-.06, s2 * .13, 1.12, .045, pel); } // orejas
-  for (const s2 of [-1, 1]) bola(-.27, s2 * .08, .9, .035, [30, 30, 34]);                         // ojos
-  bola(-.29, 0, .82, .03, [230, 120, 130]);                                                       // nariz
-  capsule([x + .3, y + .1, .12], [x + .55, y + .35, .5], .07, .05, () => pel, 'solid');           // cola
-  capsule([x + .55, y + .35, .5], [x + .5, y + .45, .78], .05, .04, () => pel, 'solid');
-  castShadow(x, y, .3, .42);
+// easter egg: detrás del muro vive un gato. Solo se ve si se gira la cámara, pero se oye desde cualquier vista.
+const GATO = { x: WALL.x0 - .75, y: 1.3 };
+function asustarGato() { if (G.gato > .3) return; G.gato = 2.6; globo('¡FFFSS!', GATO.x, GATO.y, 1.9, 1.6); }
+// susto: 0 = tranquilo, 1.6 = acaba de oír el totazo (salta, se eriza, cola de cepillo)
+function gatico(susto = 0) {
+  const k = clamp(susto / 1.6, 0, 1), e = 2.6 - susto, salto = susto > 0 && e < .45 ? Math.sin(e / .45 * Math.PI) * .5 : 0; // salta apenas oye el golpe
+  const tiembla = k > 0 ? Math.sin(G.time * 70) * .025 * k : 0, erizo = 1 + k * .3;
+  const x = GATO.x + tiembla, y = GATO.y, z = salto, pel = [214, 138, 58], pecho = [244, 226, 196];
+  const modo = k > .05 ? 'rough' : 'solid';                                           // erizado: el pelo se vuelve áspero
+  const bola = (dx, dy, dz, r, c, m = 'solid') => sphere(x + dx, y + dy, z + dz, r, c, m);
+  bola(0, 0, .3 + k * .12, .34 * erizo, pel, modo); bola(.08, 0, .52 + k * .14, .27 * erizo, pel, modo); // lomo arqueado
+  bola(-.12, 0, .48, .17, pecho);
+  bola(-.08, 0, .86 - k * .1, .22, pel);                                              // cabeza (se encoge del susto)
+  for (const s2 of [-1, 1]) { bola(-.02 + k * .06, s2 * (.13 + k * .05), 1.06 - k * .14, .07, pel); bola(-.02 + k * .08, s2 * (.14 + k * .07), 1.11 - k * .17, .045, pel); } // orejas, hacia atrás si se asusta
+  for (const s2 of [-1, 1]) bola(-.27, s2 * .08, .9 - k * .1, .035 + k * .02, k > .05 ? [250, 248, 236] : [30, 30, 34]); // ojos (bien abiertos)
+  bola(-.29, 0, .82 - k * .1, .03, [230, 120, 130]);
+  if (k > .05) { // cola de cepillo, para arriba
+    capsule([x + .3, y, z + .4], [x + .36, y, z + 1.25], .1 * erizo, .08 * erizo, () => pel, 'rough');
+    for (let n = 0; n < 7; n++) bola(.1 + n * .04, (n % 2 ? .08 : -.08), .78 + n * .03, .05, pel, 'rough');   // pelos parados del lomo
+  } else {
+    capsule([x + .3, y + .1, .12], [x + .55, y + .35, .5], .07, .05, () => pel, 'solid');
+    capsule([x + .55, y + .35, .5], [x + .5, y + .45, .78], .05, .04, () => pel, 'solid');
+  }
 }
 
 function bakeBox() {
@@ -1501,7 +1512,7 @@ function golpeBotellas(t) {
     for (let n = 0; n < 12; n++) { const a = rnd() * 6.283; G.vidrios.push({ x: BOT[k][0], y: BOT[k][1], z: .75, vx: Math.cos(a) * (1 + rnd() * 2), vy: Math.sin(a) * (1 + rnd() * 2), vz: 2 + rnd() * 3, life: 0, c: n % 3 }); }
   }
   globo(G.botellas.some(v => v) ? 'NOO!' : 'MIS POLAS!', VEC.x, VEC.y, 3.0, 1.6); G.auch = .8;
-  setStatus(G.botellas.some(v => v) ? 'se rompieron dos' : 'no quedó ni una'); sound('vidrio');
+  setStatus(G.botellas.some(v => v) ? 'se rompieron dos' : 'no quedó ni una'); sound('vidrio'); asustarGato();
 }
 function golpeArbol(t) {
   const A = G.arbol; A.golpes++; A.tiembla = 1;
@@ -1521,6 +1532,7 @@ function golpeArbol(t) {
 }
 
 function explode(m) {
+  asustarGato();
   const z = faceZ(m.x) + .1;
   G.totazos++;
   G.flash = { x: m.x, y: m.y, z, t: 0 };
@@ -1539,6 +1551,7 @@ function explode(m) {
 
 /* ---------- física ---------- */
 function update(dt) {
+  if (G.gato) G.gato = Math.max(0, G.gato - dt);
   G.time += dt;
   G.cheer = Math.max(0, G.cheer - dt);
   const t = G.tejo;
@@ -1708,6 +1721,7 @@ function draw() {
   const up = G.cheer > 0 ? 2.7 : G.auch > 0 ? 1.5 : .1;
   const vh = figure(-4.3 - (G.auch > 0 ? Math.sin(G.auch * 30) * .04 : 0), -3.0, 1.1, { z: jump, armR: up, armL: up, stance: .08, lean: G.auch > 0 ? -.3 : 0, crouch: G.auch > 0 ? .3 : 0 }, VECINO, dynamicAdd);
   if (!G.cheer && !G.auch) capsule([vh[0], vh[1], vh[2]], [vh[0], vh[1], vh[2] + .32], .07, .05, () => AMBAR, 'gloss');
+  gatico(G.gato || 0);
   BOT.forEach(([bx, by], k) => { if (G.botellas[k]) capsule([bx, by, .5], [bx, by, .82], .1, .06, () => AMBAR, 'gloss'); });
   for (const v of G.vidrios) { const p = project(v.x, v.y, v.z), ix = p.sx | 0, iy = p.sy | 0; if (ix >= 0 && iy >= 0 && ix < W && iy < H) pix[iy * W + ix] = [rgb(172, 104, 40), rgb(236, 190, 110), rgb(96, 54, 22)][v.c]; }
   if (G.ardilla) dibujarArdilla();
@@ -1851,7 +1865,7 @@ function soltar() {
 }
 function reiniciar() {
   semilla = 1 + (SCENE.semilla || 0); EVENTOS.length = 0;
-  Object.assign(G, { phase: 'aim', time: 0, timer: 0, power: 0, yaw: Math.PI, swing: 0, released: false, tejo: null, smoke: [], sparks: [], flash: null, totazos: 0, cheer: 0, botAim: null,
+  Object.assign(G, { phase: 'aim', time: 0, timer: 0, power: 0, yaw: Math.PI, swing: 0, released: false, tejo: null, smoke: [], sparks: [], flash: null, totazos: 0, cheer: 0, botAim: null, gato: 0,
     globos: [], botellas: BOT.map(() => true), vidrios: [], hojitas: [], pajaros: [], tiros: 0, auch: 0, arbol: { golpes: 0, tiembla: 0, cae: 0 }, ardilla: null, fantasma: null, fin: null });
   for (const h of ARBOL.hojas) h.caida = false;
   newMechas();
