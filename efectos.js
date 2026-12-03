@@ -41,6 +41,7 @@ function fxAvance(t, dur, cfg) {
 }
 
 function postProceso(t) {
+  if (typeof imprimirTintas === 'function') imprimirTintas(); // lo último que se dibujó (pasto, chispas) también pasa por la paleta
   const cfg = SCENE, dur = cfg.dur || (window.__escena && window.__escena.DUR) || 6;
   const fondo = cfg.fondoEfecto === 'negro' ? 0xff191b1c : 0xffffffff;
   const av = fxAvance(t, dur, cfg);

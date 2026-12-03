@@ -222,10 +222,12 @@ const FONDO = rgb(...FONDO_C); // las escenas llenan el lienzo con este color: p
 const [SOM_R, SOM_G, SOM_B] = GAMA.sombra, [SOM2_R, SOM2_G, SOM2_B] = GAMA.sombra2, [BOR_R, BOR_G, BOR_B] = GAMA.borde;
 // impresión a pocas tintas: cada píxel del diorama va a la tinta de su brillo, con tramado. El fondo queda igual.
 const TINTAS = Array.isArray(GAMA.tintas) && GAMA.tintas.length > 1 ? GAMA.tintas.map(c => rgb(...c)) : null;
+const ES_TINTA = TINTAS ? new Set(TINTAS) : null;
 function imprimirTintas() {
+  if (!TINTAS) return;
   const n = TINTAS.length - 1;
   for (let iy = 0, i = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++, i++) {
-    if (zb[i] < -1e8) continue;
+    if (pix[i] === FONDO || ES_TINTA.has(pix[i])) continue;   // ya pasó por la paleta (se puede llamar dos veces)
     const c = pix[i], l = ((c & 255) * .3 + (c >> 8 & 255) * .59 + (c >> 16 & 255) * .11) / 255;
     pix[i] = TINTAS[Math.max(0, Math.min(n, Math.floor(l * n + BAYER[(iy & 3) * 4 + (ix & 3)])))];
   }
@@ -1093,6 +1095,7 @@ function fxAvance(t, dur, cfg) {
 }
 
 function postProceso(t) {
+  if (typeof imprimirTintas === 'function') imprimirTintas(); // lo último que se dibujó (pasto, chispas) también pasa por la paleta
   const cfg = SCENE, dur = cfg.dur || (window.__escena && window.__escena.DUR) || 6;
   const fondo = cfg.fondoEfecto === 'negro' ? 0xff191b1c : 0xffffffff;
   const av = fxAvance(t, dur, cfg);
