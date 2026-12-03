@@ -1317,7 +1317,7 @@ function bakeWall() {
 }
 // easter egg: detrás del muro vive un gato. Solo se ve si se gira la cámara, pero se oye desde cualquier vista.
 const GATO = { x: WALL.x0 - .75, y: 1.3 };
-function asustarGato() { if (G.gato > .3) return; G.gato = 2.6; globo('¡FFFSS!', GATO.x, GATO.y, 1.9, 1.6); }
+function asustarGato() { if (G.gato > .3) return; G.gato = 2.6; if (HACIA_CAM[0] < 0) globo('¡FFFSS!', GATO.x, GATO.y, 1.9, 1.6); } // el globo solo sale si el gato está a la vista: el secreto se descubre girando
 // susto: 0 = tranquilo, 1.6 = acaba de oír el totazo (salta, se eriza, cola de cepillo)
 function gatico(susto = 0) {
   const k = clamp(susto / 1.6, 0, 1), e = 2.6 - susto, salto = susto > 0 && e < .45 ? Math.sin(e / .45 * Math.PI) * .5 : 0; // salta apenas oye el golpe
